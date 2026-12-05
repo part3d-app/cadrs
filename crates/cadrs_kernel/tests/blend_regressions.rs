@@ -3283,3 +3283,50 @@ fn concave_fillet_across_a_bowls_wall_ends_on_its_spheres() {
         "{gains:?}"
     );
 }
+
+/// A boss (a tilted tube) standing on a plate against a drum rising from it, from a Document's
+/// Fillet: the drum's base edge (14) and the tube's (36) meet at an angle at the vertex where
+/// the valley between the tube and the drum (edge 13) reaches the plate, and both are concave.
+/// The two fillets' rails on the plate cross past the vertex on the tube's strip run on, and the
+/// mitre goes on the same way, up to the valley within a radius or so of the vertex. It was
+/// followed back along the tube's strip instead, where the two strips stay almost parallel
+/// (the tube hugs the drum for 15 mm), to a far end by the next corner, off the face beyond:
+/// "a mitre's end outside the face beyond", or a set-back corner patch where that failed
+/// differently. Each fillet alone adds one face (and about r²(1 − π/4) a millimetre of edge,
+/// more along the tube's slant); together, the corner mitred adds no face of its own.
+#[test]
+fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
+    let fillet = |edges: &[u64], r: f64| {
+        let mut k = NativeKernel::new();
+        let b =
+            k.insert(bodyio::read(include_bytes!("data/docs/bosses_on_plate_mitre.body")).unwrap());
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let edges: Vec<EdgeId> = edges.iter().map(|&e| EdgeId(e)).collect();
+        let spec = FilletSpec {
+            propagate: false,
+            ..FilletSpec::radius(r)
+        };
+        let out = k
+            .fillet_with(b, &edges, &spec)
+            .unwrap_or_else(|e| panic!("edges {edges:?}, r {r}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "edges {edges:?}, r {r}");
+        (
+            result.faces.len() as isize - faces as isize,
+            k.mass_properties(out).unwrap().volume - v0,
+        )
+    };
+    for r in [0.5, 1.0] {
+        let (_, drum) = fillet(&[14], r);
+        let (_, tube) = fillet(&[36], r);
+        let (added, gain) = fillet(&[36, 14], r);
+        assert_eq!(added, 2, "r {r}");
+        // The strips overlap a little round the corner: the mitre takes the sum less that.
+        assert!(
+            (0.9 * (drum + tube)..drum + tube).contains(&gain),
+            "r {r}: {gain} of {drum} + {tube}"
+        );
+    }
+}

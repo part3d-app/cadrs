@@ -76,6 +76,7 @@ pub mod machine_form;
 pub mod manipulator;
 pub mod mass_props;
 pub mod material_dialog;
+pub mod sketch3d_mode;
 pub mod sketch3d_ui;
 pub mod solidworks_import;
 pub mod wrap_ui;
@@ -170,6 +171,7 @@ pub mod top_bar;
 pub mod transform_ui;
 pub mod units_dialog;
 pub mod update;
+pub mod user_machines;
 pub mod variable_studio_area;
 pub mod variables_ui;
 pub mod view_cube;
@@ -1022,6 +1024,7 @@ impl Plugin for CadrsAppPlugin {
                 shortcuts::ShortcutsPlugin,
                 script::ScriptPlugin,
             ))
+            .add_plugins(sketch3d_mode::Sketch3dModePlugin)
             .add_plugins((
                 spacemouse::SpaceMousePlugin,
                 walk::WalkPlugin,

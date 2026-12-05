@@ -260,6 +260,7 @@ fn main() -> AppExit {
         cfg!(feature = "profiler"),
         profile_cpu,
     ));
+    stop_on_signals();
     // A person's runs keep a log file and crash reports (issue #319, `cadrs_app::crash`): made
     // before the log plugin, which writes the log there too.
     let crash_session = (!scripted && !opts.headless)
@@ -302,6 +303,11 @@ fn main() -> AppExit {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| opts.resolved_out_dir().join("libraries"))
     });
+    // Their machines likewise: a run of its own keeps them in its output folder.
+    let user_machines = match std::env::var_os("CADRS_USER_MACHINES").filter(|d| !d.is_empty()) {
+        None if scripted || opts.headless => Some(opts.resolved_out_dir().join("machines")),
+        _ => cadrs_app::user_machines::default_dir(),
+    };
     if !scripted && !opts.headless {
         // Only a person's own runs ask GitHub for a newer release and the star count.
         app.insert_resource(cadrs_app::update::CheckForUpdates)
@@ -377,6 +383,9 @@ fn main() -> AppExit {
     if let Some(dir) = user_libraries {
         app.insert_resource(cadrs_app_eda::UserLibraries::load(Some(dir)));
     }
+    for e in cadrs_app::user_machines::set_dir(user_machines) {
+        eprintln!("user machines: {e}");
+    }
     if scripted {
         let user = UserProfile {
             id: "user".into(),
@@ -392,6 +401,10 @@ fn main() -> AppExit {
             return AppExit::from_code(2);
         }
         // Wait for every rebuild, so screenshots never show parts from before an edit.
+        // (Its steps click the toolbar's tools: all of them shown, as icons.)
+        app.insert_resource(cadrs_app::preferences_ui::RunToolbarStyle(
+            cadrs_core::preferences::ToolbarStyle::Buttons,
+        ));
         app.insert_resource(AppClock::fixed(SCENARIO_NOW))
             .insert_resource(user)
             .insert_resource(cadrs_app::parts::RebuildBudget(None));
@@ -504,6 +517,36 @@ fn share_view_mapping(
     });
     if out.0 != want {
         out.0 = want;
+    }
+}
+
+/// A `kill`, a logout or Ctrl+C closes the app as its window's ✕ does, so the next start
+/// doesn't take it for a crash (`cadrs_app::crash`).
+///
+/// Bevy asks for the same handler itself, but only where none of the three signals is
+/// already ignored or handled: started under `nohup` (which ignores SIGHUP), or by a launcher
+/// that does, it got none, and SIGTERM killed the app outright. This one is installed first
+/// and whatever was set before; a SIGHUP that was ignored stays ignored.
+#[cfg(not(target_arch = "wasm32"))]
+fn stop_on_signals() {
+    // SAFETY: `signal` with `SIG_IGN`, at start, before any other thread handles signals.
+    #[cfg(unix)]
+    let hup_ignored = unsafe {
+        let old = libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        if old != libc::SIG_IGN && old != libc::SIG_ERR {
+            libc::signal(libc::SIGHUP, old);
+        }
+        old == libc::SIG_IGN
+    };
+    if let Err(e) = ctrlc::set_handler(bevy::app::TerminalCtrlCHandlerPlugin::gracefully_exit) {
+        eprintln!("cannot close cleanly on a signal: {e}");
+    }
+    #[cfg(unix)]
+    if hup_ignored {
+        // SAFETY: as above.
+        unsafe {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        }
     }
 }
 

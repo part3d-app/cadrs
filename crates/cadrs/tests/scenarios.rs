@@ -1206,6 +1206,12 @@ fn scenario_course_ps3_folders() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_feature_folder_ctrl_g() {
+    run_scenario("feature_folder_ctrl_g");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps11_dependencies() {
     run_scenario("course_ps11_dependencies");
 }
@@ -1214,6 +1220,12 @@ fn scenario_course_ps11_dependencies() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps13_rollback_final() {
     run_scenario("course_ps13_rollback_final");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_toolbar_labels() {
+    run_scenario("toolbar_labels");
 }
 
 #[test]
@@ -1257,6 +1269,30 @@ fn scenario_model_dome() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_model_sketch_3d() {
     run_scenario("model_sketch_3d");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_model_sketch_3d_surface() {
+    run_scenario("model_sketch_3d_surface");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_model_sketch_3d_panel() {
+    run_scenario("model_sketch_3d_panel");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_model_sketch_3d_car() {
+    run_scenario("model_sketch_3d_car");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_model_sketch_3d_sections() {
+    run_scenario("model_sketch_3d_sections");
 }
 
 #[test]
@@ -2857,6 +2893,21 @@ fn scenario_cam_studio_3d() {
     // CAM Studio 3D: adaptive clearing and a parallel finish of the reflector's dish from
     // below (the scenario checks Verify finds no gouges and no collisions).
     run_scenario("cam_studio_3d");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_cam_my_machines() {
+    // Issue #343: a machine named and saved in the Machine dialog is a file in the run's
+    // machines folder, and reads back as the machine that was saved.
+    let Some(out) = run_scenario("cam_my_machines") else {
+        return;
+    };
+    let file = out.join("machines/Haas-TM-1P.machine.json");
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let m = cadrs_core::cam::cadrs_cam::Machine::from_json(&text).unwrap();
+    assert_eq!(m.title(), "Haas TM-1P");
+    assert_eq!(m.travel[0], 762.0);
 }
 
 #[test]

@@ -108,6 +108,52 @@ preferences-mouse-controls = Mouse controls
 preferences-interface = Interface
 # How large the interface is drawn (a percentage).
 preferences-ui-scale = UI scale
+preferences-toolbar-rows = Toolbar rows
+preferences-toolbar-style = Toolbar style
+preferences-toolbar-style-buttons = Buttons only
+preferences-toolbar-style-labels = Buttons with labels
+toolbar-tabs-create = Create tab
+toolbar-tabs-delete = Delete tab
+toolbar-tabs-reset = Reset toolbar to default
+toolbar-tabs-new-name = Tab
+toolbar-tab-model = Model
+toolbar-tab-surface = Surface
+toolbar-tab-insert = Insert
+toolbar-tab-sheet-metal = Sheet metal
+toolbar-tab-weldments = Weldments
+toolbar-tab-sketch-draw = Draw
+toolbar-tab-sketch-modify = Modify
+toolbar-tab-sketch-constrain = Constrain
+toolbar-tab-sketch3d-curves = Curves
+toolbar-tab-sketch3d-edit = Edit
+sketch3d-line = Line
+sketch3d-arc = Arc
+sketch3d-spline = Spline
+sketch3d-curve = Control point curve
+sketch3d-move = Move
+sketch3d-rotate = Rotate
+sketch3d-scale = Scale
+sketch3d-insert-point = Insert point
+sketch3d-delete = Delete
+sketch3d-pen = Curve
+sketch3d-smooth = Smooth
+sketch3d-corner = Corner
+toolbar-group-configure = Configure
+toolbar-group-construct = Construct
+toolbar-group-create = Create
+toolbar-group-modify = Modify
+toolbar-group-arrange = Arrange
+toolbar-group-sheet-metal = Sheet metal
+toolbar-group-custom = Custom
+toolbar-group-insert = Insert
+toolbar-group-mates = Mates
+toolbar-group-relations = Relations
+toolbar-group-assemble = Assemble
+toolbar-group-inspect = Inspect
+toolbar-group-project = Project
+toolbar-group-draw = Draw
+toolbar-tool-pattern = Pattern
+toolbar-tool-custom-feature = Custom feature
 # The row that chooses the interface's language.
 preferences-language = Language
 # The row of display options (vertical sync): the monitor, not showing something.
@@ -318,6 +364,7 @@ ui-color-scheme-cycle = Color scheme: { $scheme } (click for { $next })
 
 ## crates/cadrs_ui/src/dock.rs
 ui-dock-hide-panel = Hide panel
+ui-dock-show-panel = Show panel
 
 ## crates/cadrs_ui/src/document_browser.rs
 # The placeholder of the document browser's search field.
@@ -1117,7 +1164,6 @@ shell-prefs-collab-note = Documents are shared peer to peer, with no server, thr
 ## crates/cadrs_app/src/document.rs
 # Tooltip of the open workspace's name in the top bar (a click lists the workspaces).
 shell-doc-workspaces = Workspaces
-shell-doc-feature-list-toggle = Show or hide the feature list
 # Panels of an assembly.
 shell-doc-exploded-views = Exploded views
 shell-doc-named-positions = Named positions
@@ -1875,6 +1921,7 @@ view-shortcut-right = Right view
 view-shortcut-top = Top view
 view-shortcut-bottom = Bottom view
 view-shortcut-isometric = Isometric view
+view-shortcut-toolbar-tab = Toolbar tab 1 to 9
 # Ctrl is a key name.
 view-shortcut-top-or-bottom = Top view (Ctrl: Bottom)
 view-shortcut-front-or-back = Front view (Ctrl: Back)
@@ -2282,6 +2329,7 @@ model-sketch-3d-arc = Arc
 model-sketch-3d-circle = Circle
 model-sketch-3d-spline = Spline
 model-sketch-3d-bspline = B-spline
+model-sketch-3d-hint = Draw in the view: points land on the plane that faces you. Drag points, or press G, R or S to move, turn or scale them, then X, Y or Z and a number. Type = before a move’s number to go to that coordinate (G Z = 860).
 # Wrap's tab: the regions raised off the face.
 model-wrap-emboss = Emboss
 # Wrap's tab: the regions sunk into the face.
@@ -2374,6 +2422,9 @@ model-fillet-rho = Rho
 model-magnitude = Magnitude
 model-chamfer-entities = Entities to chamfer
 model-chamfer-type = Chamfer type
+model-chamfer-corners = Corner style
+model-chamfer-pointed = Pointed
+model-chamfer-flattened = Flattened
 model-distance-1 = Distance 1
 model-distance-2 = Distance 2
 model-chamfer-direction-overrides = Direction overrides
@@ -4975,6 +5026,26 @@ cam-nowhere-to-export = Nowhere to export to
 cam-exported-tools = Exported { $count } tools to { $path }
 # { $error } is the system's error message.
 cam-couldnt-write-tool-library = Couldn't write the tool library: { $error }
+# A text field of the Machine dialog: who builds the machine (Haas, Tormach…).
+cam-machine-builder = Builder
+# A text field of the Machine dialog: the machine's model name (TM-1P).
+cam-machine-model = Model
+# A button of the Machine dialog: keeps the machine, as it is set here, in the user's own list of machines, offered in every document.
+cam-save-machine = Save to my machines
+# A button of the Machine dialog: takes the machine out of the user's own list of machines.
+cam-remove-machine = Remove from my machines
+# { $name } is the machine's name; { $path } is the file written.
+cam-saved-machine = Saved { $name } to { $path }
+# { $name } is the machine's name.
+cam-removed-machine = Removed { $name } from your machines
+# { $error } is the system's error message.
+cam-couldnt-save-machine = Couldn't save the machine: { $error }
+# Shown when Save to my machines is clicked for a machine whose Builder or Model field is empty.
+cam-name-the-machine = Give the machine a builder and a model first
+# Shown when Save to my machines is clicked for a machine named as a built-in one. { $name } is that name.
+cam-machine-name-taken = { $name } is a built-in machine: give yours another name
+# Shown when there is no folder on this computer to keep the user's machines in.
+cam-no-machine-folder = Nowhere to keep machines
 # { $path } is the file; { $error } is the system's error message.
 cam-couldnt-read-file = Couldn't read { $path }: { $error }
 # { $count } is how many tools were added to the library.
@@ -7912,6 +7983,7 @@ asm-switch-to-preset = The instance is { $instance }; the Part Studio shows { $s
 shell-doc-select-same-type = Select all of this type
 # Keyboard shortcuts dialog: H hides (or shows) what is selected.
 view-shortcut-toggle-visibility = Hide or show the selection
+view-shortcut-new-folder = Put the selected features in a new folder
 ## crates/cadrs_app/src/configuration_ui.rs
 # The Configuration panel of a Part Studio: inputs (List, Checkbox) that build the studio in several variants.
 config-title = Configuration

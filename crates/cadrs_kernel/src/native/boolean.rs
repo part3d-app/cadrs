@@ -1577,7 +1577,44 @@ fn boolean_bodies_unscaled(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) ->
     if ra.is_some() || rb.is_some() {
         return ladder(ra.as_ref().unwrap_or(a), rb.as_ref().unwrap_or(b), op, opts);
     }
-    ladder(a, b, op, opts)
+    let first = ladder(a, b, op, opts);
+    if first.is_ok() {
+        return first;
+    }
+    // A whole ball cut through a pole (set on a corner it is tangent to the floor of): the
+    // same ball with its poles elsewhere.
+    for (ball, is_a) in [(a, true), (b, false)] {
+        let [face] = ball.faces.as_slice() else {
+            continue;
+        };
+        let Surface::Sphere { f, r } = &face.surf else {
+            continue;
+        };
+        if ball.solids.len() != 1 || face.loops.len() != 1 {
+            continue;
+        }
+        for (z, x) in [
+            (f.x, f.y),
+            (f.y, f.z),
+            ((f.x + f.y * 0.7 + f.z * 0.4).normalize(), f.z),
+        ] {
+            let x = (x - z * x.dot(&z)).normalize();
+            let Ok(turned) = super::blend::ball_frame(f.o, *r, z, x) else {
+                continue;
+            };
+            let out = if is_a {
+                ladder(&turned, b, op, opts)
+            } else {
+                ladder(a, &turned, op, opts)
+            };
+            if let Ok(out) = out
+                && out.body.check().is_empty()
+            {
+                return Ok(out);
+            }
+        }
+    }
+    first
 }
 
 /// `x` with its B-spline faces that are exactly an analytic surface (`recognize::surface`) on
@@ -3491,6 +3528,9 @@ pub enum Mode {
     /// Only where the faces of the two meet: the intersection edges (and edges of one lying
     /// on faces of the other), as a body of edges.
     Section,
+    /// Every piece of the target, as [`Mode::Imprint`], with the pieces of the tool (a sheet)
+    /// inside it, sharing the cut edges: faces only, for [`split_by_sheet`] to sort into solids.
+    Split,
 }
 
 /// The section of two bodies: the edges where their faces meet (a body of edges, no faces).
@@ -3500,6 +3540,12 @@ pub fn section(a: &Body, b: &Body) -> Result<Body> {
 
 pub fn imprint(a: &Body, b: &Body, faces: Option<Vec<usize>>) -> Result<BoolOut> {
     run(a, b, Mode::Imprint(faces), RunOpts::plain())
+}
+
+/// The faces of solid `a` cut by sheet `b`, and the pieces of `b` inside `a`, on shared edges:
+/// no shells ([`Mode::Split`]).
+pub fn split_by_sheet(a: &Body, b: &Body) -> Result<BoolOut> {
+    run(a, b, Mode::Split, RunOpts::plain())
 }
 
 /// One run of the boolean.
@@ -3541,7 +3587,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     };
     let op = match &mode {
         Mode::Bool(op) => *op,
-        Mode::Imprint(_) | Mode::Section => BoolOp::Subtract,
+        Mode::Imprint(_) | Mode::Section | Mode::Split => BoolOp::Subtract,
     };
     let selected = |f: usize| -> bool {
         match &mode {
@@ -3549,7 +3595,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             _ => true,
         }
     };
-    let imprinting = matches!(mode, Mode::Imprint(_));
+    let splitting = matches!(mode, Mode::Split);
+    let imprinting = splitting || matches!(mode, Mode::Imprint(_));
     // Disjoint boxes: nothing to intersect.
     let (ba, bb) = (a.bbox(), b.bbox());
     if !ba.grow(run_tol).overlaps(&bb.grow(run_tol)) {
@@ -5770,7 +5817,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     type Ready = (bool, Option<Option<(P3, V3)>>, Option<Class>);
     let ready_one = |sk: usize| -> Ready {
         let (fi, loops) = &subs[sk];
-        if imprinting {
+        if imprinting && !(splitting && faces[*fi].owner == 1) {
             return (true, None, None);
         }
         if coincident[*fi].is_empty() {
@@ -5784,7 +5831,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         super::par::map(&(0..subs.len()).collect::<Vec<usize>>(), |&i| ready_one(i));
     for (sk, (fi, loops)) in subs.into_iter().enumerate() {
         let f = &faces[fi];
-        if imprinting {
+        if imprinting && !(splitting && f.owner == 1) {
             if f.owner == 0 {
                 keep.push((fi, loops, false));
             }
@@ -6072,6 +6119,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         for (i, (f, src)) in out.faces.iter().zip(&from).enumerate() {
             eprintln!("out face {i} {:?} from {src:?}", f.surf.kind());
         }
+    }
+    if splitting {
+        return Ok(BoolOut { body: out, from });
     }
     assemble_shells(&mut out)?;
     prof.mark("shells");

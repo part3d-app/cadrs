@@ -34,7 +34,8 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use cadrs_core::applied::{
-    ChamferMeasurement, ChamferType, EdgeOrFace, FilletControl, FilletMeasurement, FilletType,
+    ChamferCornerStyle, ChamferMeasurement, ChamferType, EdgeOrFace, FilletControl,
+    FilletMeasurement, FilletType,
 };
 use cadrs_core::hole::{
     Fit, HoleEnd, HoleSpec, HoleStandard, HoleStart, HoleStyle, HoleType, Length, PemType, TapType,
@@ -106,6 +107,7 @@ pub(crate) enum Role {
     Measurement,
     Control,
     ChamferKind,
+    ChamferCorners,
     HoleType,
     Size,
     Fit,
@@ -392,11 +394,6 @@ pub(crate) enum Role {
     // Add point, and the Line, Arc and Spline buttons.
     Sketch3dPoints,
     Sketch3dCurves,
-    Sketch3dX,
-    Sketch3dY,
-    Sketch3dZ,
-    Sketch3dAdd,
-    Sketch3dMake(u8),
     // Wrap (`crate::wrap_ui`).
     WrapRegions,
     WrapFace,
@@ -758,6 +755,13 @@ pub(crate) fn chamfer_measurement_text(m: ChamferMeasurement) -> String {
     tr(match m {
         ChamferMeasurement::Offset => "common-offset",
         ChamferMeasurement::Tangent => "model-chamfer-tangent",
+    })
+}
+
+pub(crate) fn chamfer_corners_text(c: ChamferCornerStyle) -> String {
+    tr(match c {
+        ChamferCornerStyle::Pointed => "model-chamfer-pointed",
+        ChamferCornerStyle::Flattened => "model-chamfer-flattened",
     })
 }
 
@@ -1224,6 +1228,16 @@ fn card(
                             Role::ChamferKind,
                             &opts(&ChamferType::ALL, chamfer_type_text, |_| true),
                             index_of(&ChamferType::ALL, &x.kind),
+                            None,
+                        );
+                        select_row(
+                            b,
+                            t,
+                            "chamfer-corners",
+                            &tr("model-chamfer-corners"),
+                            Role::ChamferCorners,
+                            &opts(&ChamferCornerStyle::ALL, chamfer_corners_text, |_| true),
+                            index_of(&ChamferCornerStyle::ALL, &x.corners),
                             None,
                         );
                         let flip = (x.kind != ChamferType::EqualDistance).then_some(x.flip);
@@ -1969,6 +1983,9 @@ pub(crate) fn sync_applied_dialog(
                 index_of(&ChamferMeasurement::ALL, &x.measurement)
             }
             (FeatureKind::Chamfer(x), Role::ChamferKind) => index_of(&ChamferType::ALL, &x.kind),
+            (FeatureKind::Chamfer(x), Role::ChamferCorners) => {
+                index_of(&ChamferCornerStyle::ALL, &x.corners)
+            }
             (FeatureKind::Hole(x), Role::HoleType) => index_of(&HoleType::ALL, &x.spec.hole_type),
             (FeatureKind::Hole(x), Role::Size) => {
                 let sizes = HoleSpec::sizes(x.spec.standard, x.spec.hole_type);
@@ -2236,6 +2253,7 @@ fn on_select(ev: On<SelectChange>, q: Query<&Role>, mut commands: Commands) {
         Role::Measurement => "Measurement",
         Role::Control => "Control",
         Role::ChamferKind => "Chamfer type",
+        Role::ChamferCorners => "Corner style",
         Role::HoleType => "Hole type",
         Role::Size => "Size",
         Role::Fit => "Fastener fit",
@@ -2307,6 +2325,9 @@ fn on_select(ev: On<SelectChange>, q: Query<&Role>, mut commands: Commands) {
             x.measurement = ChamferMeasurement::ALL[i.min(1)]
         }
         (FeatureKind::Chamfer(x), Role::ChamferKind) => x.kind = ChamferType::ALL[i.min(2)],
+        (FeatureKind::Chamfer(x), Role::ChamferCorners) => {
+            x.corners = ChamferCornerStyle::ALL[i.min(1)]
+        }
         (FeatureKind::Hole(h), r) => {
             let s = &mut h.spec;
             match r {
@@ -2791,18 +2812,6 @@ fn on_number(
 
 fn on_button(a: On<Activate>, q: Query<&Role>, mut commands: Commands) {
     match q.get(a.entity) {
-        Ok(r @ (Role::Sketch3dAdd | Role::Sketch3dMake(_))) => {
-            let r = *r;
-            commands.queue(move |world: &mut World| {
-                let Some(f) = current(world) else { return };
-                let mut k = f.kind.clone();
-                match crate::sketch3d_ui::button(&mut k, r) {
-                    Ok(label) => crate::applied::set(world, k, label),
-                    Err(why) if !why.is_empty() => warn!("3D sketch: {why}"),
-                    Err(_) => {}
-                }
-            });
-        }
         // #493: every thread of the studio cosmetic or modelled.
         Ok(Role::ThreadsAll(cosmetic)) => {
             let cosmetic = *cosmetic;

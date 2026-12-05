@@ -400,6 +400,27 @@ fn drbrowns_window_across_a_torus_seam() {
 
 /// Booleans with an empty operand (SMLib's 2D exclusive or of disjoint squares: the union less
 /// their empty common part): A − ∅ = A ∪ ∅ = ∅ ∪ A = A, A ∩ ∅ = ∅ − A = ∅.
+/// A cut drawn on a face round a bore's rim there, projected (an ellipse in rational arcs): the
+/// bore leaves the rim along a second ellipse, at two points where nothing crosses the rim, and a
+/// boss's rim coaxial with the bore dips 4 µm into the cut's wall over 0.3 mm. Three pieces, of
+/// the volume A − (A ∩ B) of the same inputs.
+#[test]
+fn cut_along_a_projected_bore_rim() {
+    let mut k = NativeKernel::new();
+    let a = k.insert(body("projected_rim_target"));
+    let b = k.insert(body("projected_rim_tool"));
+    let cut = k.boolean(BoolOp::Subtract, a, &[b]).unwrap().bodies[0];
+    let out = k.get(cut).unwrap();
+    assert!(
+        out.check_with(CheckLevel::Full).is_empty(),
+        "{:?}",
+        out.check_with(CheckLevel::Full)
+    );
+    assert_eq!(out.solids.len(), 3);
+    let v = k.mass_properties(cut).unwrap().volume;
+    assert!((v - 25199.705118).abs() < 1e-5, "volume {v}");
+}
+
 #[test]
 fn empty_operands() {
     use cadrs_kernel::native::draw::Shape;

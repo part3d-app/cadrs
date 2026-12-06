@@ -5091,13 +5091,25 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     {
                         continue;
                     }
-                    let on_edge = face_edges[fa].iter().chain(&face_edges[fb]).any(|&e| {
-                        let ed = &pool.edges[e];
-                        !ed.degenerate
-                            && ebox[e].grow(tf).contains(&p)
-                            && on_curve(&ed.curve, ed.t[0], ed.t[1], &p, tf).is_some()
+                    // (An edge lying on the other face's surface: only there does the edge–face
+                    // stage find no crossing to make the vertex of.)
+                    let on_edge = [(fa, fb), (fb, fa)].iter().any(|&(own, other)| {
+                        face_edges[own].iter().any(|&e| {
+                            let ed = &pool.edges[e];
+                            !ed.degenerate
+                                && ebox[e].grow(tf).contains(&p)
+                                && on_curve(&ed.curve, ed.t[0], ed.t[1], &p, tf).is_some()
+                                && edge_on_surface(ed, &faces[other].surf, run_tol)
+                        })
                     });
+                    // (Only where the surfaces are tangent: where they cross, the edge–face stage has
+                    // found the crossing with the edge. A blend strip's curves end all along its
+                    // contact with the face it blends into, crossing.)
+                    let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
+                    let ((ua, va_), (ub, vb_)) = (sa.project(&p, None), sb.project(&p, None));
+                    let tangent = sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3;
                     if on_edge
+                        && tangent
                         && point_in_face(&faces[fa], &p, tf) != InFace::Outside
                         && point_in_face(&faces[fb], &p, tf) != InFace::Outside
                     {

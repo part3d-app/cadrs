@@ -904,7 +904,9 @@ fn curvature_signs(e: &WEdge, f: &Surface, g: &Surface) -> (bool, bool) {
         feet = [Some((uf, vf)), Some((ug, vg))];
         let (df, dg) = (f.d2(uf, vf), g.d2(ug, vg));
         let (nf, ng) = (f.normal(uf, vf), g.normal(ug, vg));
-        let across = nf.cross(&e.curve.tangent(t));
+        // (Of unit vectors: the sine of the angle between the normal and the edge.)
+        let along = e.curve.tangent(t);
+        let across = nf.cross(&along) / (nf.norm() * along.norm()).max(tol::TINY);
         if across.norm() < tol::ROUNDOFF || nf.dot(&ng).abs() < 0.5 {
             return (false, false);
         }
@@ -5082,7 +5084,19 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             // An open curve's end on a boundary edge of one face and within the other (a branch
             // leaving the circle two surfaces touch along: the edge lies on the other surface, so
             // the edge–face stage found no crossing there) is a vertex, splitting the edge.
-            if !sectioning && !ic.closed {
+            // (Of exact surfaces: a blend's contact with the wall it is tangent to is only as
+            // tangent as its fit, and its curves end all along it.)
+            let exact = |f: usize| {
+                matches!(
+                    faces[f].surf,
+                    Surface::Plane { .. }
+                        | Surface::Cylinder { .. }
+                        | Surface::Cone { .. }
+                        | Surface::Sphere { .. }
+                        | Surface::Torus { .. }
+                )
+            };
+            if !sectioning && !ic.closed && exact(fa) && exact(fb) {
                 for t in [ic.t0, ic.t1] {
                     let p = ic.c.point(t);
                     if ps

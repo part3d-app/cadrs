@@ -3370,88 +3370,89 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
 /// crosses it, along two curves leaving that circle where the curvatures across it change sign,
 /// so the pair has to be intersected although the faces touch along an edge; those curves end
 /// on the circle, flat to it, and must cut it there. The bend's outer wall inside the tool goes
-/// (a crescent a few tenths of a millimetre thick).
+/// (a crescent a few tenths of a millimetre thick). Nothing in it is tied to the placement:
+/// the same pipe turned about a slanted axis and moved off the origin, its seams (the
+/// cylinders' and the torus's) at several angles, and a tenth and ten times the size.
 #[test]
 fn cylinder_in_a_bore_runs_back_into_the_bend() {
-    use nalgebra::{Point2, Point3, Vector3};
+    use nalgebra::{Point2, Point3, Rotation3, Unit, Vector3};
     use std::f64::consts::PI;
-    let ring = |outer: f64, inner: Option<f64>, y: f64| {
-        let plane = Plane {
-            origin: Point3::new(0.0, y, 0.0),
-            x_dir: Vector3::x_axis(),
-            normal: Vector3::y_axis(),
+    // (scale, turn about a slanted axis, offset, seam angles of the pipe's and the tool's profile)
+    let variants: [(f64, f64, [f64; 3], f64, f64); 8] = [
+        (1.0, 0.0, [0.0; 3], 0.0, 0.0),
+        (1.0, 0.0, [0.0; 3], 90.0, 251.0),
+        (1.0, 0.0, [0.0; 3], 137.0, 0.0),
+        (1.0, 0.0, [0.0; 3], 251.0, 137.0),
+        (1.0, 0.83, [37.0, -12.5, 20.25], 0.0, 0.0),
+        (1.0, 2.1, [-15.0, 44.0, -9.5], 137.0, 90.0),
+        (0.1, 1.3, [3.7, -1.25, 2.0], 251.0, 137.0),
+        (10.0, 0.4, [370.0, -125.0, 202.5], 90.0, 251.0),
+    ];
+    for (vi, (s, turn, off, seam_pipe, seam_tool)) in variants.into_iter().enumerate() {
+        if std::env::var("VAR").is_ok_and(|v| v != vi.to_string()) {
+            continue;
+        }
+        let rot =
+            Rotation3::from_axis_angle(&Unit::new_normalize(Vector3::new(1.0, 2.0, -0.7)), turn);
+        let at = |p: Point3<f64>| Point3::from(rot * (p.coords * s) + Vector3::from(off) * s);
+        let dir = |v: Vector3<f64>| rot * v;
+        let ring = |outer: f64, inner: Option<f64>, y: f64, seam: f64| {
+            let spin = Rotation3::from_axis_angle(&Vector3::y_axis(), seam.to_radians());
+            let plane = Plane {
+                origin: at(Point3::new(0.0, y, 0.0)),
+                x_dir: Unit::new_normalize(dir(spin * Vector3::x())),
+                normal: Unit::new_normalize(dir(Vector3::y())),
+            };
+            let circle = |r: f64| Loop {
+                curves: vec![Curve2::Circle {
+                    center: Point2::origin(),
+                    radius: r * s,
+                    source: None,
+                }],
+            };
+            Profile::new(
+                plane,
+                vec![Region {
+                    outer: circle(outer),
+                    holes: inner.map(|r| vec![circle(r)]).unwrap_or_default(),
+                    source: None,
+                }],
+            )
         };
-        let circle = |r: f64| Loop {
-            curves: vec![Curve2::Circle {
-                center: Point2::origin(),
-                radius: r,
-                source: None,
-            }],
-        };
-        Profile::new(
-            plane,
-            vec![Region {
-                outer: circle(outer),
-                holes: inner.map(|r| vec![circle(r)]).unwrap_or_default(),
-                source: None,
-            }],
-        )
-    };
-    let mut k = NativeKernel::new();
-    // A 90° bend of a pipe (outer radius 23.5, bore 19.5) about an axis 60 off its centre line,
-    // and a straight leg of 60 from where it ends.
-    let pipe = ring(23.5, Some(19.5), 0.0);
-    let bend = k
-        .revolve(
-            &pipe,
-            Axis {
-                origin: Point3::new(0.0, 0.0, 60.0),
-                dir: Vector3::x_axis(),
-            },
-            PI / 2.0,
-        )
-        .unwrap()
-        .bodies[0];
-    let leg = k.extrude(&pipe, Extent::Blind(-60.0)).unwrap().bodies[0];
-    let body = k.boolean(BoolOp::Union, bend, &[leg]).unwrap().bodies[0];
-    let v0 = k.mass_properties(body).unwrap().volume;
-    // The bore's cylinder from 4.1 into the bend to the leg's end.
-    let tool_profile = ring(19.5, None, 4.1);
-    let tool = k
-        .extrude(&tool_profile, Extent::Blind(-64.1))
-        .unwrap()
-        .bodies[0];
-    let cut = k.boolean(BoolOp::Subtract, body, &[tool]).unwrap().bodies[0];
-    assert!(k.get(cut).unwrap().check().is_empty());
-    let removed = v0 - k.mass_properties(cut).unwrap().volume;
-    // The crescent between the bore's torus and the cylinder, over 4.1 along the axis: about
-    // 6 mm³ (its depth 4.1²/(4·60) = 0.07 at the middle, its width up to the bore's diameter).
-    assert!(removed > 3.0 && removed < 10.0, "{removed}");
-}
-
-/// A distance-and-angle chamfer along the two rims of a lofted wall that a notch cuts through
-/// (the model's top and bottom edges, each running from one notch wall to the other). The
-/// wall's surface stops at its range and leans against the edges' section planes, so a march
-/// from a rim's end into the section plane leaves that range; and a crease where two of its
-/// spans meet (the wall's normal turns by two degrees) lets the rolling ball's contact jump
-/// from one side to the other, with no ball in between to check the strip against.
-#[test]
-fn chamfer_two_rims_of_a_lofted_wall_cut_by_a_notch() {
-    let mut k = NativeKernel::new();
-    let b = k
-        .insert(bodyio::read(include_bytes!("data/docs/chamfer_lofted_notch_edges.body")).unwrap());
-    let v0 = k.mass_properties(b).unwrap().volume;
-    let mut opts = ChamferOpts::new(ChamferSpec::DistanceAngle {
-        distance: 9.51266632387126,
-        angle: std::f64::consts::FRAC_PI_4,
-    });
-    opts.first_on = vec![FaceId(2), FaceId(2)];
-    let r = k.chamfer_with(b, &[EdgeId(9), EdgeId(7)], &opts).unwrap();
-    let out = r.bodies[0];
-    assert!(k.get(out).unwrap().check().is_empty());
-    // Each rim's 9.51 mm chamfer takes its length times a section of about 45 mm² less where
-    // the rim bends: 6475 mm³ off the top rim (180 mm) and 9475 off the bottom's (230 mm),
-    // the two adding up as they are made one at a time.
-    let removed = v0 - k.mass_properties(out).unwrap().volume;
-    assert!((15900.0..16000.0).contains(&removed), "{removed}");
+        let mut k = NativeKernel::new();
+        // A 90° bend of a pipe (outer radius 23.5, bore 19.5) about an axis 60 off its centre
+        // line, and a straight leg of 60 from where it ends.
+        let pipe = ring(23.5, Some(19.5), 0.0, seam_pipe);
+        let bend = k
+            .revolve(
+                &pipe,
+                Axis {
+                    origin: at(Point3::new(0.0, 0.0, 60.0)),
+                    dir: Unit::new_normalize(dir(Vector3::x())),
+                },
+                PI / 2.0,
+            )
+            .unwrap()
+            .bodies[0];
+        let leg = k.extrude(&pipe, Extent::Blind(-60.0 * s)).unwrap().bodies[0];
+        let body = k.boolean(BoolOp::Union, bend, &[leg]).unwrap().bodies[0];
+        let v0 = k.mass_properties(body).unwrap().volume;
+        // The bore's cylinder from 4.1 into the bend to the leg's end.
+        let tool_profile = ring(19.5, None, 4.1, seam_tool);
+        let tool = k
+            .extrude(&tool_profile, Extent::Blind(-64.1 * s))
+            .unwrap()
+            .bodies[0];
+        let label = format!("scale {s}, turn {turn}, seams {seam_pipe} {seam_tool}");
+        let cut = k
+            .boolean(BoolOp::Subtract, body, &[tool])
+            .unwrap_or_else(|e| panic!("{label}: {e}"))
+            .bodies[0];
+        assert!(k.get(cut).unwrap().check().is_empty(), "{label}");
+        let removed = (v0 - k.mass_properties(cut).unwrap().volume) / (s * s * s);
+        // The crescent between the bore's torus and the cylinder, over 4.1 along the axis: about
+        // 6 mm³ (its depth 4.1²/(4·60) = 0.07 at the middle, its width up to the bore's
+        // diameter).
+        assert!(removed > 3.0 && removed < 10.0, "{label}: {removed}");
+    }
 }

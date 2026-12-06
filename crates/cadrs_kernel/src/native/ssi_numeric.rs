@@ -1235,6 +1235,73 @@ fn seam_crossing(ctx: &Ctx, pts: &[Pt]) -> Option<(usize, Option<Pt>)> {
     None
 }
 
+/// The value at `x` of the parabola through up to three points (x, y) (the line through two, the
+/// first's value for one point); `None` where their x's coincide.
+fn parabola_at(pts: &[(f64, f64)], x: f64) -> Option<f64> {
+    match pts {
+        [] => None,
+        [p] => Some(p.1),
+        [p, q] => {
+            let d = q.0 - p.0;
+            (d.abs() > tol::TINY).then(|| p.1 + (q.1 - p.1) * (x - p.0) / d)
+        }
+        [p, q, r, ..] => {
+            let (d1, d2, d3) = (p.0 - q.0, p.0 - r.0, q.0 - r.0);
+            if d1.abs().min(d2.abs()).min(d3.abs()) <= tol::TINY {
+                return None;
+            }
+            Some(
+                p.1 * (x - q.0) * (x - r.0) / (d1 * d2) - q.1 * (x - p.0) * (x - r.0) / (d1 * d3)
+                    + r.1 * (x - p.0) * (x - q.0) / (d2 * d3),
+            )
+        }
+    }
+}
+
+/// Where along the points (distance, value) -- the first at 0, the others behind it, the
+/// distance falling -- the parabola through them takes `val`, the nearest past 0 and within
+/// `reach`; where it only comes within a hair of it (it touches `val`: a curve running to a
+/// circle flat to it), the point of closest approach.
+fn quadratic_reach(pts: &[(f64, f64)], val: f64, reach: f64) -> Option<f64> {
+    let [p, q, r, ..] = pts else {
+        return None;
+    };
+    // The parabola as c0 + c1 d + c2 d², by Lagrange through the three.
+    let (d1, d2, d3) = (p.0 - q.0, p.0 - r.0, q.0 - r.0);
+    if d1.abs().min(d2.abs()).min(d3.abs()) <= tol::TINY {
+        return None;
+    }
+    let (wp, wq, wr) = (p.1 / (d1 * d2), -q.1 / (d1 * d3), r.1 / (d2 * d3));
+    let c2 = wp + wq + wr;
+    let c1 = -(wp * (q.0 + r.0) + wq * (p.0 + r.0) + wr * (p.0 + q.0));
+    let c0 = wp * q.0 * r.0 + wq * p.0 * r.0 + wr * p.0 * q.0 - val;
+    // (Within the points' own spread of values, a thousandth: a double root the rounding
+    // pushed off.)
+    let spread = pts.iter().fold(0.0f64, |m, y| m.max((y.1 - val).abs()));
+    let mut roots = Vec::new();
+    if c2.abs() <= tol::TINY {
+        if c1.abs() > tol::TINY {
+            roots.push(-c0 / c1);
+        }
+    } else {
+        let disc = c1 * c1 - 4.0 * c2 * c0;
+        let apex = -c1 / (2.0 * c2);
+        // (The value at the apex, against the values along the points.)
+        let lowest = (c0 - c1 * c1 / (4.0 * c2)).abs();
+        if disc >= 0.0 {
+            let sq = disc.sqrt();
+            roots.push((-c1 + sq) / (2.0 * c2));
+            roots.push((-c1 - sq) / (2.0 * c2));
+        } else if lowest <= 1e-3 * spread {
+            roots.push(apex);
+        }
+    }
+    roots
+        .into_iter()
+        .filter(|&d| d >= -tol::ROUNDOFF && d <= reach)
+        .min_by(|a, b| a.total_cmp(b))
+}
+
 /// A surface's parameters moved by the step `d` in space: along its derivatives' solution.
 fn move_along(s2: &Surface, uv: (f64, f64), d: &V3) -> (f64, f64) {
     let (_, su, sv) = s2.d1(uv.0, uv.1);
@@ -1308,22 +1375,78 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                     let outside = ctx.a.locate(pred.a, tol::ROUNDOFF).is_none()
                         || ctx.bt.locate(pred.b, tol::ROUNDOFF).is_none();
                     // (Newton can't solve where the surfaces are this flat to each other: the
-                    // side's point on a, if b is within the tolerance of it, is the end.)
+                    // side's point on its surface, if the other is within the tolerance of it,
+                    // is the end. Its other coordinate is the curve's extended to the side, a
+                    // parabola through its last points: the surfaces being flat to each other,
+                    // a tangent gives no direction to extend by, and the curve leaves the circle
+                    // they touch along bending away from it.)
                     let exit = boundary_guess(ctx, &s, &pred)
                         .filter(|_| outside && !out.is_empty())
-                        .and_then(|(g, coord, val)| {
-                            // (Its other coordinate as the curve's last point has it: along
-                            // the tangent the flat surfaces give no direction to extend by.)
-                            let mut a = s.a;
-                            if coord == 0 {
-                                a.0 = val;
-                            } else if coord == 1 {
-                                a.1 = val;
-                            }
-                            let p = ctx.a.s.eval(a.0, a.1);
-                            let (ub, vb) = ctx.b.s.project(&p, Some(g.b));
-                            ((ctx.b.s.eval(ub, vb) - p).norm() <= ctx.tol && coord < 2)
-                                .then_some(Pt { p, a, b: (ub, vb) })
+                        .and_then(|(_, coord, val)| {
+                            let coords = |q: &Pt| [q.a.0, q.a.1, q.b.0, q.b.1];
+                            let other = coord ^ 1;
+                            let mut x = coords(&s);
+                            x[coord] = val;
+                            // (By the distance along the curve, not by the coordinate: the
+                            // curve runs to the circle flat to it, its other coordinate no
+                            // function of this one there.)
+                            let mut last: Vec<&Pt> = out.iter().rev().take(3).collect();
+                            last.insert(0, &s);
+                            last.dedup_by(|q, r| (q.p - r.p).norm() <= ctx.tol);
+                            let mut at = 0.0;
+                            let along: Vec<(f64, [f64; 4])> = last
+                                .iter()
+                                .enumerate()
+                                .map(|(k, q)| {
+                                    if k > 0 {
+                                        at -= (q.p - last[k - 1].p).norm();
+                                    }
+                                    (at, coords(q))
+                                })
+                                .collect();
+                            let reach = 2.0 * ahead.norm();
+                            let at_end = quadratic_reach(
+                                &along
+                                    .iter()
+                                    .map(|(d, q)| (*d, q[coord]))
+                                    .collect::<Vec<_>>(),
+                                val,
+                                reach,
+                            )?;
+                            x[other] = parabola_at(
+                                &along
+                                    .iter()
+                                    .map(|(d, q)| (*d, q[other]))
+                                    .collect::<Vec<_>>(),
+                                at_end,
+                            )?;
+                            let (own, foreign) = if coord < 2 {
+                                (ctx.a.s, ctx.b.s)
+                            } else {
+                                (ctx.b.s, ctx.a.s)
+                            };
+                            let (own_uv, foreign_hint) = if coord < 2 {
+                                ((x[0], x[1]), (s.b.0, s.b.1))
+                            } else {
+                                ((x[2], x[3]), (s.a.0, s.a.1))
+                            };
+                            let p = own.eval(own_uv.0, own_uv.1);
+                            let fuv = foreign.project(&p, Some(foreign_hint));
+                            ((foreign.eval(fuv.0, fuv.1) - p).norm() <= ctx.tol).then_some(
+                                if coord < 2 {
+                                    Pt {
+                                        p,
+                                        a: own_uv,
+                                        b: fuv,
+                                    }
+                                } else {
+                                    Pt {
+                                        p,
+                                        a: fuv,
+                                        b: own_uv,
+                                    }
+                                },
+                            )
                         });
                     match exit {
                         Some(e) => {
@@ -1373,7 +1496,21 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                 || ctx.bt.locate(next.b, tol::ROUNDOFF).is_none()
             {
                 match boundary_end(ctx, &s, &next) {
-                    Some(e) if (e.p - s.p).norm() > ctx.tol => out.push(e),
+                    // (Not one far off, round the circle two flat surfaces touch on, Newton
+                    // sliding along it: a curve is nearly straight between the points it was
+                    // marched to and where it leaves: the middle of the chord is within a
+                    // quarter of it of both surfaces, the curve turning less than about a
+                    // quarter turn, where a half circle's is half.)
+                    Some(e)
+                        if (e.p - s.p).norm() > ctx.tol && {
+                            let d = (e.p - s.p).norm();
+                            let m = nalgebra::center(&s.p, &e.p);
+                            d <= 4.0 * h_max
+                                || ctx.a.s.distance(&m).max(ctx.b.s.distance(&m)) <= 0.25 * d
+                        } =>
+                    {
+                        out.push(e)
+                    }
                     // The side not solved from this far, or solved where this point already is
                     // (the curve grazing a side it doesn't leave by): a shorter step first.
                     _ if h > h_min => {

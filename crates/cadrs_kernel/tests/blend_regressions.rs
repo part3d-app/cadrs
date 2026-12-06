@@ -3375,10 +3375,8 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
 /// cylinders' and the torus's) at several angles, and a tenth and ten times the size.
 #[test]
 fn cylinder_in_a_bore_runs_back_into_the_bend() {
-    use nalgebra::{Point2, Point3, Rotation3, Unit, Vector3};
-    use std::f64::consts::PI;
     // (scale, turn about a slanted axis, offset, seam angles of the pipe's and the tool's profile)
-    let variants: [(f64, f64, [f64; 3], f64, f64); 8] = [
+    let variants = [
         (1.0, 0.0, [0.0; 3], 0.0, 0.0),
         (1.0, 0.0, [0.0; 3], 90.0, 251.0),
         (1.0, 0.0, [0.0; 3], 137.0, 0.0),
@@ -3388,7 +3386,42 @@ fn cylinder_in_a_bore_runs_back_into_the_bend() {
         (0.1, 1.3, [3.7, -1.25, 2.0], 251.0, 137.0),
         (10.0, 0.4, [370.0, -125.0, 202.5], 90.0, 251.0),
     ];
-    for (vi, (s, turn, off, seam_pipe, seam_tool)) in variants.into_iter().enumerate() {
+    cylinder_in_a_bore_cases(90.0, &variants);
+}
+
+/// The same cut where the bend is short (15°, a Document's), the bore torus's seam and the
+/// tool's at every quarter turn and beside them. The crossing curves leave the circle flat to
+/// the cylinder, so close to it for the last hundredth of a millimetre or two that where a
+/// curve ends, and which side of a seam it lies, are known only to what the surfaces fix: on
+/// a seam the tool's (an end of the circle there) or the torus's, the two coincident or one
+/// off the other. Turned, moved and at another size as well.
+#[test]
+fn cylinder_in_a_bore_runs_back_into_a_short_bend() {
+    let mut variants = Vec::new();
+    for pipe in [0.0, 45.0, 90.0, 137.0, 180.0, 270.0] {
+        for tool in [0.0, 90.0, 137.0, 180.0, 270.0] {
+            variants.push((1.0, 0.0, [0.0; 3], pipe, tool));
+        }
+    }
+    variants.extend([
+        (1.0, 0.83, [37.0, -12.5, 20.25], 90.0, 0.0),
+        (1.0, 2.1, [-15.0, 44.0, -9.5], 180.0, 180.0),
+        (1.0, 2.1, [-15.0, 44.0, -9.5], 45.0, 0.0),
+        (0.1, 0.4, [3.7, -1.25, 2.0], 90.0, 0.0),
+        (0.1, 0.4, [3.7, -1.25, 2.0], 180.0, 0.0),
+        (0.1, 1.3, [3.7, -1.25, 2.0], 90.0, 90.0),
+        (0.1, 1.3, [3.7, -1.25, 2.0], 180.0, 180.0),
+        (10.0, 0.4, [370.0, -125.0, 202.5], 90.0, 0.0),
+        (10.0, 0.4, [370.0, -125.0, 202.5], 180.0, 180.0),
+    ]);
+    cylinder_in_a_bore_cases(15.0, &variants);
+}
+
+/// A pipe's bore cut by a cylinder of its own radius, a bend of `bend_degrees` with a leg,
+/// the cylinder running 4.1 back into the bend, for each of `variants`.
+fn cylinder_in_a_bore_cases(bend_degrees: f64, variants: &[(f64, f64, [f64; 3], f64, f64)]) {
+    use nalgebra::{Point2, Point3, Rotation3, Unit, Vector3};
+    for (vi, &(s, turn, off, seam_pipe, seam_tool)) in variants.iter().enumerate() {
         if std::env::var("VAR").is_ok_and(|v| v != vi.to_string()) {
             continue;
         }
@@ -3420,8 +3453,8 @@ fn cylinder_in_a_bore_runs_back_into_the_bend() {
             )
         };
         let mut k = NativeKernel::new();
-        // A 90° bend of a pipe (outer radius 23.5, bore 19.5) about an axis 60 off its centre
-        // line, and a straight leg of 60 from where it ends.
+        // A bend of a pipe (outer radius 23.5, bore 19.5) about an axis 60 off its centre line,
+        // and a straight leg of 60 from where it ends.
         let pipe = ring(23.5, Some(19.5), 0.0, seam_pipe);
         let bend = k
             .revolve(
@@ -3430,7 +3463,7 @@ fn cylinder_in_a_bore_runs_back_into_the_bend() {
                     origin: at(Point3::new(0.0, 0.0, 60.0)),
                     dir: Unit::new_normalize(dir(Vector3::x())),
                 },
-                PI / 2.0,
+                bend_degrees.to_radians(),
             )
             .unwrap()
             .bodies[0];
@@ -3443,7 +3476,8 @@ fn cylinder_in_a_bore_runs_back_into_the_bend() {
             .extrude(&tool_profile, Extent::Blind(-64.1 * s))
             .unwrap()
             .bodies[0];
-        let label = format!("scale {s}, turn {turn}, seams {seam_pipe} {seam_tool}");
+        let label =
+            format!("bend {bend_degrees}, scale {s}, turn {turn}, seams {seam_pipe} {seam_tool}");
         let cut = k
             .boolean(BoolOp::Subtract, body, &[tool])
             .unwrap_or_else(|e| panic!("{label}: {e}"))

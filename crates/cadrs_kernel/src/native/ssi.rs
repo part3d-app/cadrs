@@ -3327,6 +3327,19 @@ fn fit_curve(
             if off <= tol {
                 return Vec::new();
             }
+            // Where the surfaces are tangent a point exact to the solver's tolerance is known
+            // along the curve only to that over the sine of the angle they cross at: a fit
+            // off by less is as near the curve as any point solved for it (a refined one lands
+            // anywhere along the circle two flat surfaces touch on, and the fit follows it).
+            let sine = a
+                .normal(exact.a.0, exact.a.1)
+                .cross(&b.normal(exact.b.0, exact.b.1))
+                .norm();
+            if sine < super::ssi_numeric::TRANSVERSAL_SIN
+                && off <= tol::REL * (1.0 + q.coords.abs().max()) / sine.max(tol::TINY)
+            {
+                return Vec::new();
+            }
             // (One point, the middle, where the fit swung off the span: a hairpin's.)
             let m = if many && off < 0.5 * chord {
                 ((off / tol).powf(0.25).ceil() as usize).clamp(2, 16)

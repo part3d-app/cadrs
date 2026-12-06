@@ -32,7 +32,7 @@ const TANGENT_SIN: f64 = 1e-7;
 /// The sine of the angle above which a point found by a closest-point solve is a crossing
 /// (marched from) rather than a touching point (such a solve stops within the tolerance, so a
 /// point of a tangent curve has its normals a little apart).
-const TRANSVERSAL_SIN: f64 = 1e-3;
+pub(super) const TRANSVERSAL_SIN: f64 = 1e-3;
 /// The angle (radians) by which two normal cones must clear each other to count as separated.
 const CONE_MARGIN: f64 = 1e-3;
 /// The size of a cell (a fraction of the region's) below which a pair isn't cut further.
@@ -1112,7 +1112,157 @@ fn boundary_end(ctx: &Ctx, s: &Pt, out: &Pt) -> Option<Pt> {
         gr[coord] = 1.0;
         (cur - val, gr)
     };
-    correct(ctx, g, &fixed)
+    let end = correct(ctx, g, &fixed)?;
+    // (Newton may stop with the side's coordinate not yet reached, the surfaces being flat to
+    // each other there: the end is on the side.)
+    let mut x = [end.a.0, end.a.1, end.b.0, end.b.1];
+    x[coord] = val;
+    Some(on_side_at(ctx, s, &end, &x, coord).unwrap_or(end))
+}
+
+/// The point of the surface that owns `coord` (0..4: u_a, v_a, u_b, v_b) at the parameters `x`,
+/// with the other surface's nearest point (from `near`'s parameters), where it lies on that
+/// surface within the tolerance: an end exactly on a side. Where the surfaces touch along the
+/// side, the end is moved along it to where a curve leaves it (see [`branch_on_side`]).
+fn on_side_at(ctx: &Ctx, from: &Pt, near: &Pt, x: &[f64; 4], coord: usize) -> Option<Pt> {
+    let (own, foreign) = if coord < 2 {
+        (ctx.a.s, ctx.b.s)
+    } else {
+        (ctx.b.s, ctx.a.s)
+    };
+    let (own_uv, foreign_hint) = if coord < 2 {
+        ((x[0], x[1]), (near.b.0, near.b.1))
+    } else {
+        ((x[2], x[3]), (near.a.0, near.a.1))
+    };
+    let p = own.eval(own_uv.0, own_uv.1);
+    let fuv = foreign.project(&p, Some(foreign_hint));
+    if (foreign.eval(fuv.0, fuv.1) - p).norm() > ctx.tol {
+        return None;
+    }
+    let end = if coord < 2 {
+        Pt {
+            p,
+            a: own_uv,
+            b: fuv,
+        }
+    } else {
+        Pt {
+            p,
+            a: fuv,
+            b: own_uv,
+        }
+    };
+    Some(branch_on_side(ctx, from, &end, coord).unwrap_or(end))
+}
+
+/// Where a curve leaves the side of a box the two surfaces touch along (the circle where a
+/// bend meets the straight pipe it continues), for an end `at` on the side `coord` (0..4: u_a,
+/// v_a, u_b, v_b) reached from the point `from` marched last: the point of the side where the
+/// normal curvatures of the surfaces across it are equal, their difference changing sign there
+/// (as `curvature_signs` in the boolean has it). The march can't place the end that closely:
+/// Newton there stops with a point anywhere along the circle, the surfaces being no further
+/// apart along it, and the last points marched are as blurred. The root nearest the end, within
+/// the step that reached it.
+fn branch_on_side(ctx: &Ctx, from: &Pt, at: &Pt, coord: usize) -> Option<Pt> {
+    let (own, foreign) = if coord < 2 {
+        (ctx.a.s, ctx.b.s)
+    } else {
+        (ctx.b.s, ctx.a.s)
+    };
+    // (The side's coordinate is own's u when even, its v when odd; the one along it the other.)
+    let along = coord ^ 1;
+    let x0 = [at.a.0, at.a.1, at.b.0, at.b.1];
+    let own_at = |t: f64| {
+        if coord % 2 == 0 {
+            (x0[coord], t)
+        } else {
+            (t, x0[coord])
+        }
+    };
+    // The curvatures' difference along the side, and the point with the foreign surface's
+    // parameters: None where the surfaces cross there.
+    let gap = |t: f64| -> Option<(f64, f64, Pt)> {
+        let (u, v) = own_at(t);
+        let d = own.d2(u, v);
+        let p = P3::from(d[0]);
+        let hint = if coord < 2 {
+            (at.b.0, at.b.1)
+        } else {
+            (at.a.0, at.a.1)
+        };
+        let fuv = foreign.project(&p, Some(hint));
+        if (foreign.eval(fuv.0, fuv.1) - p).norm() > ctx.tol {
+            return None;
+        }
+        let (n, nf) = (own.normal(u, v), foreign.normal(fuv.0, fuv.1));
+        if n.cross(&nf).norm() >= TRANSVERSAL_SIN {
+            return None;
+        }
+        let tangent = if coord % 2 == 0 { d[2] } else { d[1] };
+        let across = n.cross(&tangent).try_normalize(tol::TINY)?;
+        let (k, kf) = (
+            Surface::normal_curvature(&d, &n, &across)?,
+            Surface::normal_curvature(&foreign.d2(fuv.0, fuv.1), &nf, &across)?,
+        );
+        let pt = if coord < 2 {
+            Pt {
+                p,
+                a: (u, v),
+                b: fuv,
+            }
+        } else {
+            Pt {
+                p,
+                a: fuv,
+                b: (u, v),
+            }
+        };
+        // (The scale of the curvatures: the largest at the point, across and along the side.)
+        let heading = tangent.try_normalize(tol::TINY)?;
+        let most = [
+            Surface::normal_curvature(&d, &n, &heading)?,
+            Surface::normal_curvature(&foreign.d2(fuv.0, fuv.1), &nf, &heading)?,
+            k,
+            kf,
+        ]
+        .iter()
+        .fold(0.0, |m: f64, c| m.max(c.abs()));
+        Some((k - kf * n.dot(&nf).signum(), most, pt))
+    };
+    let t0 = x0[along];
+    let (_, most, _) = gap(t0)?;
+    if most <= 0.0 {
+        return None;
+    }
+    // Newton on the difference, its slope by a central difference.
+    let h = 1e-6 * (1.0 + t0.abs());
+    let mut t = t0;
+    let mut found = None;
+    for _ in 0..30 {
+        let (g, _, pt) = gap(t)?;
+        let slope = (gap(t + h)?.0 - gap(t - h)?.0) / (2.0 * h);
+        // (A flat difference has no root to speak of.)
+        if slope.abs() < 1e-6 * most {
+            return None;
+        }
+        let dt = g / slope;
+        if !dt.is_finite() {
+            return None;
+        }
+        t -= dt;
+        if dt.abs() < 1e-14 * (1.0 + t.abs()) {
+            found = Some(pt);
+            break;
+        }
+    }
+    let (_, _, end) = gap(t)?;
+    // (Where the curve leaves the side is within the step that reached it, from the point
+    // marched last.)
+    let reach = 2.0 * (at.p - from.p).norm().max(ctx.tol);
+    found
+        .filter(|_| (end.p - from.p).norm() <= reach)
+        .map(|_| end)
 }
 
 /// Where the straight step from `s` to `out` leaves the boxes: the guess for the point on the
@@ -1164,6 +1314,26 @@ fn boundary_guess(ctx: &Ctx, s: &Pt, out: &Pt) -> Option<(Pt, usize, f64)> {
         _ => g.b.1 = val,
     }
     Some((g, coord, val))
+}
+
+/// Drops the points marched last (from the end of `out`) that lie nearer the end `e` of the
+/// curve than they are known along it: a point is solved to a thousandth of the tolerance
+/// across the surfaces, which along the curve, where they cross at the sine of an angle, is that
+/// over the sine. Where the curve runs to a circle the surfaces touch along, the last points
+/// are blurred this way, and the curve through them swings off the end placed exactly.
+fn drop_blurred(ctx: &Ctx, out: &mut Vec<Pt>, e: &Pt) {
+    while let Some(q) = out.last() {
+        let sine = ctx
+            .a
+            .s
+            .normal(q.a.0, q.a.1)
+            .cross(&ctx.b.s.normal(q.b.0, q.b.1))
+            .norm();
+        if (q.p - e.p).norm() * sine >= ctx.tol * 1e-3 {
+            break;
+        }
+        out.pop();
+    }
 }
 
 /// Where a closed curve crosses the seam of a surface whose box spans a whole turn: the index
@@ -1420,37 +1590,12 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                                     .collect::<Vec<_>>(),
                                 at_end,
                             )?;
-                            let (own, foreign) = if coord < 2 {
-                                (ctx.a.s, ctx.b.s)
-                            } else {
-                                (ctx.b.s, ctx.a.s)
-                            };
-                            let (own_uv, foreign_hint) = if coord < 2 {
-                                ((x[0], x[1]), (s.b.0, s.b.1))
-                            } else {
-                                ((x[2], x[3]), (s.a.0, s.a.1))
-                            };
-                            let p = own.eval(own_uv.0, own_uv.1);
-                            let fuv = foreign.project(&p, Some(foreign_hint));
-                            ((foreign.eval(fuv.0, fuv.1) - p).norm() <= ctx.tol).then_some(
-                                if coord < 2 {
-                                    Pt {
-                                        p,
-                                        a: own_uv,
-                                        b: fuv,
-                                    }
-                                } else {
-                                    Pt {
-                                        p,
-                                        a: fuv,
-                                        b: own_uv,
-                                    }
-                                },
-                            )
+                            on_side_at(ctx, &s, &s, &x, coord)
                         });
                     match exit {
                         Some(e) => {
                             if (e.p - s.p).norm() > ctx.tol {
+                                drop_blurred(ctx, &mut out, &e);
                                 out.push(e);
                             }
                             end = End::Boundary;
@@ -1511,6 +1656,7 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                             d <= 4.0 * h_max || sine >= 1e-3
                         } =>
                     {
+                        drop_blurred(ctx, &mut out, &e);
                         out.push(e)
                     }
                     // The side not solved from this far, or solved where this point already is

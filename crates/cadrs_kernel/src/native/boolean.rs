@@ -24,7 +24,7 @@ use super::math::*;
 use super::pcurve;
 use super::split::{self, Arc};
 use super::ssi;
-use super::surface::{D2, Surface};
+use super::surface::Surface;
 use super::tol;
 use super::topo::{Body, Coedge, Edge, Face, Shell, Solid};
 use crate::*;
@@ -914,22 +914,10 @@ fn curvature_signs(e: &WEdge, f: &Surface, g: &Surface) -> (bool, bool) {
             return (false, false);
         }
         let across = across.normalize();
-        // The normal curvature of a surface across: II(a, a) / I(a, a), a = α Su + β Sv.
-        let curvature = |d: &D2, n: &V3| -> Option<f64> {
-            let (e1, f1, g1) = (d[1].dot(&d[1]), d[1].dot(&d[2]), d[2].dot(&d[2]));
-            let det = e1 * g1 - f1 * f1;
-            if det.abs() < 1e-300 {
-                return None;
-            }
-            let (ru, rv) = (across.dot(&d[1]), across.dot(&d[2]));
-            let (alpha, beta) = ((g1 * ru - f1 * rv) / det, (e1 * rv - f1 * ru) / det);
-            let second = alpha * alpha * d[3].dot(n)
-                + 2.0 * alpha * beta * d[4].dot(n)
-                + beta * beta * d[5].dot(n);
-            let first = alpha * alpha * e1 + 2.0 * alpha * beta * f1 + beta * beta * g1;
-            Some(second / first)
-        };
-        let (Some(kf), Some(kg)) = (curvature(&df, &nf), curvature(&dg, &ng)) else {
+        let (Some(kf), Some(kg)) = (
+            Surface::normal_curvature(&df, &nf, &across),
+            Surface::normal_curvature(&dg, &ng, &across),
+        ) else {
             return (false, false);
         };
         most = most.max(kf.abs()).max(kg.abs());

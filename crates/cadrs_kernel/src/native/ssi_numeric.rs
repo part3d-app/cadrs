@@ -1105,6 +1105,19 @@ fn seg_dist3(p: &P3, a: &P3, b: &P3) -> f64 {
 /// Where the step from `s` (inside both boxes) to `out` (outside one) leaves them: the side
 /// crossed first, fixed, and Newton on the rest.
 fn boundary_end(ctx: &Ctx, s: &Pt, out: &Pt) -> Option<Pt> {
+    let (g, coord, val) = boundary_guess(ctx, s, out)?;
+    let fixed = move |x: &Pt, _: &P3| -> (f64, [f64; 4]) {
+        let cur = [x.a.0, x.a.1, x.b.0, x.b.1][coord];
+        let mut gr = [0.0; 4];
+        gr[coord] = 1.0;
+        (cur - val, gr)
+    };
+    correct(ctx, g, &fixed)
+}
+
+/// Where the straight step from `s` to `out` leaves the boxes: the guess for the point on the
+/// side (the side's coordinate 0..4 and value), before Newton.
+fn boundary_guess(ctx: &Ctx, s: &Pt, out: &Pt) -> Option<(Pt, usize, f64)> {
     // (fraction, coordinate 0..4, the side's value in the march's unwrapped coordinates)
     let mut best: Option<(f64, usize, f64)> = None;
     for (k, dom) in [(0usize, &ctx.a), (2usize, &ctx.bt)] {
@@ -1150,13 +1163,7 @@ fn boundary_end(ctx: &Ctx, s: &Pt, out: &Pt) -> Option<Pt> {
         2 => g.b.0 = val,
         _ => g.b.1 = val,
     }
-    let fixed = move |x: &Pt, _: &P3| -> (f64, [f64; 4]) {
-        let cur = [x.a.0, x.a.1, x.b.0, x.b.1][coord];
-        let mut gr = [0.0; 4];
-        gr[coord] = 1.0;
-        (cur - val, gr)
-    };
-    correct(ctx, g, &fixed)
+    Some((g, coord, val))
 }
 
 /// Where a closed curve crosses the seam of a surface whose box spans a whole turn: the index
@@ -1228,6 +1235,34 @@ fn seam_crossing(ctx: &Ctx, pts: &[Pt]) -> Option<(usize, Option<Pt>)> {
     None
 }
 
+/// A surface's parameters moved by the step `d` in space: along its derivatives' solution.
+fn move_along(s2: &Surface, uv: (f64, f64), d: &V3) -> (f64, f64) {
+    let (_, su, sv) = s2.d1(uv.0, uv.1);
+    let (du, dv) = solve2(
+        su.dot(&su),
+        su.dot(&sv),
+        su.dot(&sv),
+        sv.dot(&sv),
+        su.dot(d),
+        sv.dot(d),
+    )
+    .unwrap_or((0.0, 0.0));
+    // An angle moves by less than half a turn (by a pole, as a cone's apex, where the
+    // angle's derivative vanishes, the solve gives any amount: unbounded, the angle
+    // grows past where its cosine resolves the step, and the march sticks).
+    let turn = |x: f64, periodic: bool| {
+        if periodic && x.is_finite() {
+            super::math::wrap(x, -PI, TAU)
+        } else {
+            x
+        }
+    };
+    (
+        uv.0 + turn(du, s2.u_periodic()),
+        uv.1 + turn(dv, s2.v_periodic()),
+    )
+}
+
 /// Marches the curve through `seed` both ways.
 fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
     let start = correct(ctx, seed, &|_, _| (0.0, [0.0; 4]))?;
@@ -1261,7 +1296,44 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                     t_prev
                 }
                 None => {
-                    end = End::Singular;
+                    // The surfaces are tangent here, too flat to march: if the curve, straight
+                    // on, leaves by a side of a box a short way off, it ends there (a curve
+                    // running to the circle two surfaces touch along, where one face ends).
+                    let ahead = t_prev * (h_max / 8.0);
+                    let pred = Pt {
+                        p: s.p + ahead,
+                        a: move_along(ctx.a.s, s.a, &ahead),
+                        b: move_along(ctx.b.s, s.b, &ahead),
+                    };
+                    let outside = ctx.a.locate(pred.a, tol::ROUNDOFF).is_none()
+                        || ctx.bt.locate(pred.b, tol::ROUNDOFF).is_none();
+                    // (Newton can't solve where the surfaces are this flat to each other: the
+                    // side's point on a, if b is within the tolerance of it, is the end.)
+                    let exit = boundary_guess(ctx, &s, &pred)
+                        .filter(|_| outside && !out.is_empty())
+                        .and_then(|(g, coord, val)| {
+                            // (Its other coordinate as the curve's last point has it: along
+                            // the tangent the flat surfaces give no direction to extend by.)
+                            let mut a = s.a;
+                            if coord == 0 {
+                                a.0 = val;
+                            } else if coord == 1 {
+                                a.1 = val;
+                            }
+                            let p = ctx.a.s.eval(a.0, a.1);
+                            let (ub, vb) = ctx.b.s.project(&p, Some(g.b));
+                            ((ctx.b.s.eval(ub, vb) - p).norm() <= ctx.tol && coord < 2)
+                                .then_some(Pt { p, a, b: (ub, vb) })
+                        });
+                    match exit {
+                        Some(e) => {
+                            if (e.p - s.p).norm() > ctx.tol {
+                                out.push(e);
+                            }
+                            end = End::Boundary;
+                        }
+                        None => end = End::Singular,
+                    }
                     break;
                 }
             };
@@ -1275,33 +1347,7 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                 ((q - p_from).dot(&t) - h, [qu.dot(&t), qv.dot(&t), 0.0, 0.0])
             };
             // Predict: each surface's parameters moved along t's components.
-            let move_on = |s2: &Surface, uv: (f64, f64)| {
-                let (_, su, sv) = s2.d1(uv.0, uv.1);
-                let d = t * h;
-                let (du, dv) = solve2(
-                    su.dot(&su),
-                    su.dot(&sv),
-                    su.dot(&sv),
-                    sv.dot(&sv),
-                    su.dot(&d),
-                    sv.dot(&d),
-                )
-                .unwrap_or((0.0, 0.0));
-                // An angle moves by less than half a turn (by a pole, as a cone's apex, where the
-                // angle's derivative vanishes, the solve gives any amount: unbounded, the angle
-                // grows past where its cosine resolves the step, and the march sticks).
-                let turn = |x: f64, periodic: bool| {
-                    if periodic && x.is_finite() {
-                        super::math::wrap(x, -PI, TAU)
-                    } else {
-                        x
-                    }
-                };
-                (
-                    uv.0 + turn(du, s2.u_periodic()),
-                    uv.1 + turn(dv, s2.v_periodic()),
-                )
-            };
+            let move_on = |s2: &Surface, uv: (f64, f64)| move_along(s2, uv, &(t * h));
             let pred = Pt {
                 p: target,
                 a: move_on(sa, s.a),

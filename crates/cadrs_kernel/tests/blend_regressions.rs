@@ -3363,3 +3363,68 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
     }
 }
+
+/// A pipe's bore cut by a cylinder of its own radius, coaxial with the straight leg and running
+/// back into the bend (a Document's Extruded Cut: the boolean left an open shell). The bore's
+/// torus is tangent to the cylinder all round the circle where the bend meets the leg, yet
+/// crosses it, along two curves leaving that circle where the curvatures across it change sign,
+/// so the pair has to be intersected although the faces touch along an edge; those curves end
+/// on the circle, flat to it, and must cut it there. The bend's outer wall inside the tool goes
+/// (a crescent a few tenths of a millimetre thick).
+#[test]
+fn cylinder_in_a_bore_runs_back_into_the_bend() {
+    use nalgebra::{Point2, Point3, Vector3};
+    use std::f64::consts::PI;
+    let ring = |outer: f64, inner: Option<f64>, y: f64| {
+        let plane = Plane {
+            origin: Point3::new(0.0, y, 0.0),
+            x_dir: Vector3::x_axis(),
+            normal: Vector3::y_axis(),
+        };
+        let circle = |r: f64| Loop {
+            curves: vec![Curve2::Circle {
+                center: Point2::origin(),
+                radius: r,
+                source: None,
+            }],
+        };
+        Profile::new(
+            plane,
+            vec![Region {
+                outer: circle(outer),
+                holes: inner.map(|r| vec![circle(r)]).unwrap_or_default(),
+                source: None,
+            }],
+        )
+    };
+    let mut k = NativeKernel::new();
+    // A 90° bend of a pipe (outer radius 23.5, bore 19.5) about an axis 60 off its centre line,
+    // and a straight leg of 60 from where it ends.
+    let pipe = ring(23.5, Some(19.5), 0.0);
+    let bend = k
+        .revolve(
+            &pipe,
+            Axis {
+                origin: Point3::new(0.0, 0.0, 60.0),
+                dir: Vector3::x_axis(),
+            },
+            PI / 2.0,
+        )
+        .unwrap()
+        .bodies[0];
+    let leg = k.extrude(&pipe, Extent::Blind(-60.0)).unwrap().bodies[0];
+    let body = k.boolean(BoolOp::Union, bend, &[leg]).unwrap().bodies[0];
+    let v0 = k.mass_properties(body).unwrap().volume;
+    // The bore's cylinder from 4.1 into the bend to the leg's end.
+    let tool_profile = ring(19.5, None, 4.1);
+    let tool = k
+        .extrude(&tool_profile, Extent::Blind(-64.1))
+        .unwrap()
+        .bodies[0];
+    let cut = k.boolean(BoolOp::Subtract, body, &[tool]).unwrap().bodies[0];
+    assert!(k.get(cut).unwrap().check().is_empty());
+    let removed = v0 - k.mass_properties(cut).unwrap().volume;
+    // The crescent between the bore's torus and the cylinder, over 4.1 along the axis: about
+    // 6 mm³ (its depth 4.1²/(4·60) = 0.07 at the middle, its width up to the bore's diameter).
+    assert!(removed > 3.0 && removed < 10.0, "{removed}");
+}

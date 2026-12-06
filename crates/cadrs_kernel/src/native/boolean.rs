@@ -24,7 +24,7 @@ use super::math::*;
 use super::pcurve;
 use super::split::{self, Arc};
 use super::ssi;
-use super::surface::Surface;
+use super::surface::{D2, Surface};
 use super::tol;
 use super::topo::{Body, Coedge, Edge, Face, Shell, Solid};
 use crate::*;
@@ -793,23 +793,41 @@ fn tangent_along_shared_edge(
         let ((fu, fv), (gu, gv)) = (f.surf.project(p, None), g.surf.project(p, None));
         f.surf.normal(fu, fv).cross(&g.surf.normal(gu, gv)).norm() < 1e-3
     };
-    let tangent_on = |edges: &[usize], f: &WFace, g: &WFace, bound: Option<&SurfaceBound>| {
-        edges.iter().any(|&x| {
-            let e = &pool.edges[x];
-            !e.degenerate
-                && (e.t[1] - e.t[0]).abs() > 0.0
-                && edge_on_bounded(e, &g.surf, bound, 0.0, pool.tol)
-                && e.curve.longer_than(
-                    e.t[0],
-                    e.t[1],
-                    1e-3 * tol::small(f.bbox.diagonal().max(g.bbox.diagonal())),
-                )
-                && [0.25, 0.5, 0.75]
-                    .iter()
-                    .all(|k| tangent_at(f, g, &e.curve.point(e.t[0] + (e.t[1] - e.t[0]) * k)))
-        })
-    };
-    if tangent_on(eb, fb, fa, bounds.0) || tangent_on(ea, fa, fb, bounds.1) {
+    // (`other`: the edges of `g`. An edge `g` doesn't have lies inside it or across it, so `g`
+    // reaches both sides of it: where the surfaces then cross along the edges (a half circle
+    // each way, as a bend and the straight cylinder it continues do), curves leave the edges
+    // and the faces meet away from them too: the pair is intersected.)
+    let tangent_on =
+        |edges: &[usize], other: &[usize], f: &WFace, g: &WFace, bound: Option<&SurfaceBound>| {
+            let (mut any, mut shared, mut high, mut low) = (false, false, false, false);
+            for &x in edges {
+                let e = &pool.edges[x];
+                if !(!e.degenerate
+                    && (e.t[1] - e.t[0]).abs() > 0.0
+                    && edge_on_bounded(e, &g.surf, bound, 0.0, pool.tol)
+                    && e.curve.longer_than(
+                        e.t[0],
+                        e.t[1],
+                        1e-3 * tol::small(f.bbox.diagonal().max(g.bbox.diagonal())),
+                    )
+                    && [0.25, 0.5, 0.75]
+                        .iter()
+                        .all(|k| tangent_at(f, g, &e.curve.point(e.t[0] + (e.t[1] - e.t[0]) * k))))
+                {
+                    continue;
+                }
+                any = true;
+                if other.contains(&x) {
+                    shared = true;
+                } else {
+                    let (h, l) = curvature_signs(e, &f.surf, &g.surf);
+                    high |= h;
+                    low |= l;
+                }
+            }
+            any && (shared || !(high && low))
+        };
+    if tangent_on(eb, ea, fb, fa, bounds.0) || tangent_on(ea, eb, fa, fb, bounds.1) {
         return true;
     }
     for &x in ea {
@@ -868,6 +886,56 @@ fn tangent_along_shared_edge(
         }
     }
     false
+}
+
+/// Whether the difference of the normal curvatures across an edge of two surfaces tangent along
+/// it (taken against one normal) is positive somewhere along it, and whether negative. Where it
+/// keeps one sign one surface stays on a side of the other (a fillet on its face); where it
+/// takes both they cross, along curves leaving the edge.
+fn curvature_signs(e: &WEdge, f: &Surface, g: &Surface) -> (bool, bool) {
+    let mut feet: [Option<(f64, f64)>; 2] = [None, None];
+    let mut most = 0.0_f64;
+    let mut gaps = Vec::new();
+    for k in 1..16 {
+        let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 16.0;
+        let p = e.curve.point(t);
+        let (uf, vf) = f.project(&p, feet[0]);
+        let (ug, vg) = g.project(&p, feet[1]);
+        feet = [Some((uf, vf)), Some((ug, vg))];
+        let (df, dg) = (f.d2(uf, vf), g.d2(ug, vg));
+        let (nf, ng) = (f.normal(uf, vf), g.normal(ug, vg));
+        let across = nf.cross(&e.curve.tangent(t));
+        if across.norm() < tol::ROUNDOFF || nf.dot(&ng).abs() < 0.5 {
+            return (false, false);
+        }
+        let across = across.normalize();
+        // The normal curvature of a surface across: II(a, a) / I(a, a), a = α Su + β Sv.
+        let curvature = |d: &D2, n: &V3| -> Option<f64> {
+            let (e1, f1, g1) = (d[1].dot(&d[1]), d[1].dot(&d[2]), d[2].dot(&d[2]));
+            let det = e1 * g1 - f1 * f1;
+            if det.abs() < 1e-300 {
+                return None;
+            }
+            let (ru, rv) = (across.dot(&d[1]), across.dot(&d[2]));
+            let (alpha, beta) = ((g1 * ru - f1 * rv) / det, (e1 * rv - f1 * ru) / det);
+            let second = alpha * alpha * d[3].dot(n)
+                + 2.0 * alpha * beta * d[4].dot(n)
+                + beta * beta * d[5].dot(n);
+            let first = alpha * alpha * e1 + 2.0 * alpha * beta * f1 + beta * beta * g1;
+            Some(second / first)
+        };
+        let (Some(kf), Some(kg)) = (curvature(&df, &nf), curvature(&dg, &ng)) else {
+            return (false, false);
+        };
+        most = most.max(kf.abs()).max(kg.abs());
+        gaps.push(kf - kg * nf.dot(&ng).signum());
+    }
+    // (Beyond a thousandth of the largest curvature.)
+    let floor = 1e-3 * most;
+    (
+        most > 0.0 && gaps.iter().any(|&g| g > floor),
+        most > 0.0 && gaps.iter().any(|&g| g < -floor),
+    )
 }
 
 /// Whether an edge lies on a surface (its sample points are on it).
@@ -5009,6 +5077,33 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         }
                     }
                     prev = cur;
+                }
+            }
+            // An open curve's end on a boundary edge of one face and within the other (a branch
+            // leaving the circle two surfaces touch along: the edge lies on the other surface, so
+            // the edge–face stage found no crossing there) is a vertex, splitting the edge.
+            if !sectioning && !ic.closed {
+                for t in [ic.t0, ic.t1] {
+                    let p = ic.c.point(t);
+                    if ps
+                        .iter()
+                        .any(|&(_, v)| (pool.verts[v] - p).norm() <= tf * 10.0)
+                    {
+                        continue;
+                    }
+                    let on_edge = face_edges[fa].iter().chain(&face_edges[fb]).any(|&e| {
+                        let ed = &pool.edges[e];
+                        !ed.degenerate
+                            && ebox[e].grow(tf).contains(&p)
+                            && on_curve(&ed.curve, ed.t[0], ed.t[1], &p, tf).is_some()
+                    });
+                    if on_edge
+                        && point_in_face(&faces[fa], &p, tf) != InFace::Outside
+                        && point_in_face(&faces[fb], &p, tf) != InFace::Outside
+                    {
+                        let v = pool.vertex_tol(p, ft);
+                        ps.push((t, v));
+                    }
                 }
             }
             if sectioning && !ic.closed {

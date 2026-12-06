@@ -4040,3 +4040,18 @@ fn a_fillet_ending_where_a_seam_runs_on_ends_on_the_face_beyond() {
         }
     }
 }
+
+/// A fillet's end cut on a ball that starts on the line of the ball's seam isn't split there.
+#[test]
+fn a_fillet_end_starting_on_a_seams_line_is_not_split_there() {
+    assert_notched_ball_shell_twins([6.0, 0.0, 6.0], &[1.0, 3.0, 3.5]);
+    // The bowl's tab edge at its inner sphere's seam (41) and its twin.
+    let mut k = NativeKernel::new();
+    let bowl =
+        k.insert(bodyio::read(include_bytes!("data/docs/bowl_slot_floor_edge.body")).unwrap());
+    let mids: Vec<_> = k.edges(bowl).unwrap().iter().map(|e| e.mid).collect();
+    for r in [0.5, 2.0, 4.0, 5.0, 7.0] {
+        let [a, c] = [41, 40].map(|e| fillet_takes(&mut k, bowl, mids[e], r));
+        assert!((a - c).abs() < 1e-4 * a, "r {r}: {a} and {c}");
+    }
+}

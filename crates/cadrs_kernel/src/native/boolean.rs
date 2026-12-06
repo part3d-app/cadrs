@@ -4068,24 +4068,26 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // a wall's edge crossing the line a G2 blend touches the wall along) are placed last, so
     // that the vertex another edge crosses there at a clean angle can take them.
     let mut deferred: Vec<(usize, usize, f64)> = Vec::new();
-    // (On a fitted surface only, a blend's: a plane or a quadric's crossings at a hair's angle
-    // are crossings where they are found.)
     let grazing = |e: usize, fi: usize, t: f64| {
-        if !matches!(
+        let fitted = matches!(
             faces[fi].surf,
             Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-        ) {
-            return false;
-        }
+        );
         // (The edge meets it all but tangentially: a cubic contact's root is anywhere in a
-        // band along the edge.)
+        // band along the edge. A plane's or a quadric's crossings at a hair's angle are
+        // crossings where they are found: on those only where the edge is tangent to rounding,
+        // a root of several that rounding parts along the edge by its own root of their number.
+        // A pipe's straight line touches the bend's torus where they meet in a fourfold root,
+        // found 0.02 mm either side of the point or not at all.)
         let ed = &pool.edges[e];
         let surf = &faces[fi].surf;
         let p = ed.curve.point(t);
         let (u, v) = surf.project(&p, None);
         let tn = ed.curve.tangent(t);
         let l = tn.norm();
-        l > 0.0 && (tn.dot(&surf.normal(u, v)) / l).abs() < 1e-2
+        l > 0.0
+            && (tn.dot(&surf.normal(u, v)) / l).abs()
+                < if fitted { 1e-2 } else { tol::ANGULAR_POINT }
     };
     let meets: Vec<Meet> = near_pairs
         .iter()
@@ -5119,15 +5121,12 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     let ((ua, va_), (ub, vb_)) = (sa.project(&p, None), sb.project(&p, None));
                     let tangent = sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3;
                     let touching = tangent && on_a_edge(true);
-                    // (A curve running to a circle the surfaces touch along lies along the faces'
-                    // edges there: where it ends is known only to a few tolerances.)
-                    let reach = if tangent { tf * 10.0 } else { tf };
                     if (if free_pair {
                         on_a_edge(false) && !touching
                     } else {
                         touching
-                    }) && point_in_face(&faces[fa], &p, reach) != InFace::Outside
-                        && point_in_face(&faces[fb], &p, reach) != InFace::Outside
+                    }) && point_in_face(&faces[fa], &p, tf) != InFace::Outside
+                        && point_in_face(&faces[fb], &p, tf) != InFace::Outside
                     {
                         let v = pool.vertex_tol(p, ft);
                         ps.push((t, v));
@@ -5152,30 +5151,19 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             if !sectioning {
                 for &(_, v) in &ps {
                     let p = pool.verts[v];
-                    // (Where the surfaces are tangent the curve runs along the faces' edges and
-                    // its end is known only to a few tolerances.)
-                    let near = {
-                        let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
-                        let ((ua, va_), (ub, vb_)) = (sa.project(&p, None), sb.project(&p, None));
-                        if sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3 {
-                            tf * 10.0
-                        } else {
-                            tf
-                        }
-                    };
                     for &e in face_edges[fa].iter().chain(&face_edges[fb]) {
                         let ed = &pool.edges[e];
                         if ed.degenerate
                             || ed.v.contains(&v)
                             || ed.splits.iter().any(|s| s.1 == v)
-                            || !ebox[e].grow(near).contains(&p)
+                            || !ebox[e].grow(tf).contains(&p)
                         {
                             continue;
                         }
                         let s = ed
                             .curve
                             .closest(&p, ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
-                        if (ed.curve.point(s) - p).norm() < near {
+                        if (ed.curve.point(s) - p).norm() < tf {
                             pool.split(e, s, v);
                         }
                     }

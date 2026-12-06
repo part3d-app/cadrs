@@ -379,8 +379,8 @@ pub fn chain_tool(
         SectionKind::Chamfer { d1, d2 } => d1.max(d2),
         SectionKind::Asymmetric { r1, r2 } => r1.max(r2),
     };
-    // The tool runs on past each end of the chain until it clears the body (its box, along the
-    // chain's direction there), and by a few sizes at least, so its end cap lies outside the
+    // The tool runs on past each end of the chain by two sizes and a bit, and along a straight
+    // edge until it clears the body (its extent along the edge), so its end cap lies outside the
     // body: a cap through the body leaves slivers where it passes close to a face.
     let ext_len = |end: usize| -> f64 {
         let (e, fwd) = if end == 0 {
@@ -389,16 +389,18 @@ pub fn chain_tool(
             chain[chain.len() - 1]
         };
         let ed = &b.edges[e];
+        let base = size_guess0 * 2.125;
+        // (Only along a straight edge: the extension of a curved one follows the curve, and a
+        // length that clears the body would run it round and over itself.)
+        if !matches!(ed.curve, super::curve::Curve::Line { .. }) {
+            return base;
+        }
         let at_end = (end == 1) == fwd;
         let t = ed.t[usize::from(at_end)];
         let dir = ed.curve.tangent(t).normalize() * if (end == 1) == fwd { 1.0 } else { -1.0 };
         let p = ed.curve.point(t);
-        let bb = b.bbox();
-        let far: f64 = (0..3)
-            .map(|i| (bb.min[i] * dir[i]).max(bb.max[i] * dir[i]))
-            .sum();
-        let reach = far - p.coords.dot(&dir);
-        (size_guess0 * 2.0 + 0.5).max(reach + size_guess0 * 0.5)
+        let reach = body_extent(b, &dir) - p.coords.dot(&dir);
+        base.max(reach + size_guess0 * 0.5)
     };
     let (ra, rb) = (range.0 * len, range.1 * len);
     let total_lo = ra - if extend.0 { ext_len(0) } else { 0.0 };
@@ -716,4 +718,26 @@ pub fn chain_tool(
         convex,
         ends: [z, z],
     })
+}
+
+/// How far the body reaches along `dir`: its edges' points and its B-spline faces' control
+/// points (a surface lies in their hull), so the same whatever the body's frame.
+fn body_extent(b: &Body, dir: &V3) -> f64 {
+    let mut far = f64::NEG_INFINITY;
+    for e in b.edges.iter().filter(|e| !e.degenerate) {
+        for k in 0..=32 {
+            let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 32.0;
+            far = far.max(e.curve.point(t).coords.dot(dir));
+        }
+    }
+    for f in &b.faces {
+        if let super::surface::Surface::Nurbs(n) = &f.surf {
+            for h in n.cps.iter().flatten() {
+                if h.w > 0.0 {
+                    far = far.max(super::nurbs::dehom(h).coords.dot(dir));
+                }
+            }
+        }
+    }
+    far
 }

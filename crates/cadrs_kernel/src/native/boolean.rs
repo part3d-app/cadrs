@@ -5104,7 +5104,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 )
             };
             let free_pair = !exact(fa) && !exact(fb);
-            if !sectioning && !ic.closed {
+            // (Not where one surface is exact and the other free-form: the vertex this rule
+            // made there left an open shell in a fillet of a small model, which the edge–face
+            // stage's crossings alone close.)
+            if !sectioning && !ic.closed && (free_pair || (exact(fa) && exact(fb))) {
                 for t in [ic.t0, ic.t1] {
                     let p = ic.c.point(t);
                     if ps

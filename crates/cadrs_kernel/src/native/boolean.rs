@@ -4152,7 +4152,21 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         // (A curve on a cylinder crossing the line along which a plane is tangent
                         // to the cylinder: found 0.12 µm along from the vertex there, 1e-9 off.)
                         // (The sides only for a vertex near: `side` carries its foot on.)
-                        let noise = 1e-2 * et.max(run_tol);
+                        // (On exact geometry rounding is far less, and a crossing at a
+                        // hair's angle is a crossing where it is found: a tool's end circle
+                        // through the bend's torus 0.07 mm from its seam, 5e-9 off there.)
+                        let exact = !matches!(ed.curve, Curve::Nurbs(_))
+                            && !matches!(
+                                surf,
+                                Surface::Nurbs(_)
+                                    | Surface::Extrusion { .. }
+                                    | Surface::Revolution { .. }
+                            );
+                        let noise = if exact {
+                            tol::ROUNDOFF_FINE
+                        } else {
+                            1e-2 * et.max(run_tol)
+                        };
                         let along = || {
                             let (u, v) = surf.project(&p, None);
                             let d = ed.curve.tangent(t);
@@ -5824,7 +5838,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // (Each body prepared once for the many points classified against it, its faces' loops
     // sampled as rays reach them.)
     let (cls_a, cls_b) = (classify::Classifier::lazy(a), classify::Classifier::lazy(b));
-    let mut keep: Vec<(usize, Vec<Vec<Arc>>, bool)> = Vec::new(); // (face, loops, flip)
+    let mut keep: Vec<(usize, bool)> = Vec::new(); // (sub-face, flip)
     // Sub-faces of one body joined across an edge piece no cut runs along lie on one side of
     // the other body: grouped (union-find over shared uncut pieces), each group is classified
     // once and its answer shared (faces on a coincident face keep their own test).
@@ -5974,11 +5988,11 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     };
     let ready: Vec<Ready> =
         super::par::map(&(0..subs.len()).collect::<Vec<usize>>(), |&i| ready_one(i));
-    for (sk, (fi, loops)) in subs.into_iter().enumerate() {
+    for (sk, &(fi, ref loops)) in subs.iter().enumerate() {
         let f = &faces[fi];
         if imprinting && !(splitting && f.owner == 1) {
             if f.owner == 0 {
-                keep.push((fi, loops, false));
+                keep.push((sk, false));
             }
             continue;
         }
@@ -5997,7 +6011,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             }
             None
         } else {
-            let Some(at) = found.unwrap_or_else(|| point_of(fi, &loops)) else {
+            let Some(at) = found.unwrap_or_else(|| point_of(fi, loops)) else {
                 continue;
             };
             Some(at)
@@ -6022,7 +6036,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 // along its middle line has every middle on the other's boundary.)
                 'retry: for along in [0.5, 0.25, 0.75] {
                     for q in interior_points_along(
-                        &loops,
+                        loops,
                         Some((&f.surf, &|e| pool.edges.get(e).map(|e| &e.curve))),
                         along,
                     )
@@ -6047,7 +6061,43 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     // (A hundredth of a micron in, less on a part under a millimetre.)
                     let q = p - n_out
                         * (1e-5 * tol::small(a.bbox().diagonal().max(b.bbox().diagonal())));
-                    if other.parity_inside(&q) {
+                    // But a sliver nearer that boundary than the nudge (between a seam of its
+                    // face within the tolerance of the other surface and the curve the two
+                    // surfaces cross along, at next to no angle) is on the side its own point
+                    // is on, when a sub-face beside it is clearly on that side: across an edge
+                    // no cut runs along and no edge of the other body lies on, where the
+                    // other body's boundary doesn't pass between the two.
+                    let inside = other.parity_inside(&p);
+                    let beside = |a: &Arc| {
+                        subs.iter().any(|(fo, lo)| {
+                            lo.iter().flatten().any(|b| b.edge == a.edge)
+                                && point_of(*fo, lo).is_some_and(|(q, _)| {
+                                    match other.classify(&q, run_tol) {
+                                        PointClass::Inside => inside,
+                                        PointClass::Outside => !inside,
+                                        PointClass::OnBoundary => false,
+                                    }
+                                })
+                        })
+                    };
+                    let sliver = loops.iter().flatten().any(|a| {
+                        !a.cut
+                            && !a.deg
+                            && !cuts
+                                .iter()
+                                .flatten()
+                                .any(|&c| canon.get(c) == Some(&a.edge))
+                            && !canon
+                                .iter()
+                                .enumerate()
+                                .any(|(e, &c)| c == a.edge && e != c)
+                            && beside(a)
+                    });
+                    if if sliver {
+                        inside
+                    } else {
+                        other.parity_inside(&q)
+                    } {
                         Class::In
                     } else {
                         Class::Out
@@ -6096,7 +6146,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             _ => (false, false),
         };
         if k {
-            keep.push((fi, loops, flip));
+            keep.push((sk, flip));
         }
     }
     prof.mark("classify");
@@ -6108,7 +6158,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     let mut vmap: HashMap<usize, usize> = HashMap::default();
     let mut emap: HashMap<usize, usize> = HashMap::default();
     let mut from = Vec::new();
-    for (fi, loops, flip) in keep {
+    for (sk, flip) in keep {
+        let (fi, loops) = std::mem::take(&mut subs[sk]);
         let f = &faces[fi];
         let mut nloops: Vec<Vec<Coedge>> = Vec::new();
         for l in loops {

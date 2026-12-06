@@ -3436,8 +3436,6 @@ fn cylinder_in_a_bore_runs_back_into_a_bend_of_any_angle() {
 /// The same with the tool a little more or less far into the bend, and the bend's radius a
 /// little more or less (the last digits, and other sizes): what rounding does to the roots of
 /// the seam's line on the torus, and to the points marched towards the circle, differs with each.
-/// (Not under 2 into the bend: from about 0.9 down, the corner the tool's seam and its end make
-/// is within the tolerance of the torus, 1.7 at a tenth of the size.)
 #[test]
 fn cylinder_in_a_bore_runs_more_or_less_into_the_bend() {
     let seams = [(0.0, 0.0), (180.0, 0.0), (0.0, 180.0), (90.0, 251.0)];
@@ -3461,6 +3459,34 @@ fn cylinder_in_a_bore_runs_more_or_less_into_the_bend() {
             tool_first: i % 2 == 1,
             ..case
         })
+    }));
+}
+
+/// The same with the tool a millimetre or less into the bend and its seam (and the pipe's, or
+/// not) down a side of the pipe, where the curves leave the circle. The corner the tool's seam
+/// and its end make is then within the tolerance of the bend's torus, though the torus crosses
+/// the tool's end a few thousandths of a millimetre from it: between the seam and the curve
+/// the tool's side is a sliver nowhere a tolerance off the torus, and it is cut, joined or
+/// shared with the rest of that side.
+/// (Not under 0.3 into the bend: the surfaces then cross at too small an angle everywhere in
+/// the tool for their intersection to tell the curves from the circle they touch along.)
+#[test]
+fn cylinder_in_a_bore_runs_a_little_into_the_bend_by_its_seam() {
+    let seams = [(0.0, 0.0), (90.0, 180.0), (180.0, 0.0)];
+    let depths = [0.3, 0.5, 1.0];
+    BoreCase::all(depths.iter().enumerate().flat_map(|(i, &depth)| {
+        BoreCase::PLACED
+            .iter()
+            .enumerate()
+            .map(move |(j, &placed)| BoreCase {
+                depth,
+                placed,
+                seams: seams[(i + j) % 3],
+                arcs: [1, 3][i % 2],
+                op: [BoolOp::Subtract, BoolOp::Union][(i + j) % 2],
+                tool_first: j % 2 == 1,
+                ..BoreCase::default()
+            })
     }));
 }
 

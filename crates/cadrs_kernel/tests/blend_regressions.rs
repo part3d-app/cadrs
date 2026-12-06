@@ -3428,3 +3428,30 @@ fn cylinder_in_a_bore_runs_back_into_the_bend() {
     // 6 mm³ (its depth 4.1²/(4·60) = 0.07 at the middle, its width up to the bore's diameter).
     assert!(removed > 3.0 && removed < 10.0, "{removed}");
 }
+
+/// A distance-and-angle chamfer along the two rims of a lofted wall that a notch cuts through
+/// (the model's top and bottom edges, each running from one notch wall to the other). The
+/// wall's surface stops at its range and leans against the edges' section planes, so a march
+/// from a rim's end into the section plane leaves that range; and a crease where two of its
+/// spans meet (the wall's normal turns by two degrees) lets the rolling ball's contact jump
+/// from one side to the other, with no ball in between to check the strip against.
+#[test]
+fn chamfer_two_rims_of_a_lofted_wall_cut_by_a_notch() {
+    let mut k = NativeKernel::new();
+    let b = k
+        .insert(bodyio::read(include_bytes!("data/docs/chamfer_lofted_notch_edges.body")).unwrap());
+    let v0 = k.mass_properties(b).unwrap().volume;
+    let mut opts = ChamferOpts::new(ChamferSpec::DistanceAngle {
+        distance: 9.51266632387126,
+        angle: std::f64::consts::FRAC_PI_4,
+    });
+    opts.first_on = vec![FaceId(2), FaceId(2)];
+    let r = k.chamfer_with(b, &[EdgeId(9), EdgeId(7)], &opts).unwrap();
+    let out = r.bodies[0];
+    assert!(k.get(out).unwrap().check().is_empty());
+    // Each rim's 9.51 mm chamfer takes its length times a section of about 45 mm² less where
+    // the rim bends: 6475 mm³ off the top rim (180 mm) and 9475 off the bottom's (230 mm),
+    // the two adding up as they are made one at a time.
+    let removed = v0 - k.mass_properties(out).unwrap().volume;
+    assert!((15900.0..16000.0).contains(&removed), "{removed}");
+}

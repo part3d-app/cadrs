@@ -1496,17 +1496,19 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                 || ctx.bt.locate(next.b, tol::ROUNDOFF).is_none()
             {
                 match boundary_end(ctx, &s, &next) {
-                    // (Not one far off, round the circle two flat surfaces touch on, Newton
-                    // sliding along it: a curve is nearly straight between the points it was
-                    // marched to and where it leaves: the middle of the chord is within a
-                    // quarter of it of both surfaces, the curve turning less than about a
-                    // quarter turn, where a half circle's is half.)
+                    // (Not one far off where the surfaces are tangent: round the circle two flat
+                    // surfaces touch on, Newton slides along it to any point, none the
+                    // curve's. The end there is found by the straight-on exit below.)
                     Some(e)
                         if (e.p - s.p).norm() > ctx.tol && {
                             let d = (e.p - s.p).norm();
-                            let m = nalgebra::center(&s.p, &e.p);
-                            d <= 4.0 * h_max
-                                || ctx.a.s.distance(&m).max(ctx.b.s.distance(&m)) <= 0.25 * d
+                            let sine = ctx
+                                .a
+                                .s
+                                .normal(e.a.0, e.a.1)
+                                .cross(&ctx.b.s.normal(e.b.0, e.b.1))
+                                .norm();
+                            d <= 4.0 * h_max || sine >= 1e-3
                         } =>
                     {
                         out.push(e)

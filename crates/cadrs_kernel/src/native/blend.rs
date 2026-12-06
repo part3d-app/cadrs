@@ -5242,7 +5242,7 @@ fn is_arc_face(b: &Body, f: usize) -> bool {
 
 /// The outward signed distance of a point from a face's surface.
 pub(crate) fn out_dist(f: &Face, p: &P3) -> (f64, V3, P3) {
-    let (u, v) = f.surf.project(p, None);
+    let (u, v) = f.surf.project_extended(p, None);
     let q = f.surf.eval(u, v);
     let n = f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 };
     ((p - q).dot(&n), n, q)

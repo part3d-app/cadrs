@@ -137,7 +137,7 @@ impl Chain<'_> {
         // The faces' outward normals at the corner and the directions into them square to the
         // edge (the surfaces continue past the faces' boundaries for the extensions).
         let dirs = |f: &Face, co_fwd: bool| -> (V3, V3) {
-            let (u, v) = f.surf.project(&p, None);
+            let (u, v) = f.surf.project_extended(&p, None);
             let nrm = f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 };
             let d = tan * if co_fwd == fwd { 1.0 } else { -1.0 };
             (nrm, nrm.cross(&d))
@@ -379,10 +379,30 @@ pub fn chain_tool(
         SectionKind::Chamfer { d1, d2 } => d1.max(d2),
         SectionKind::Asymmetric { r1, r2 } => r1.max(r2),
     };
-    let ext_len = size_guess0 * 2.0 + 0.5;
+    // The tool runs on past each end of the chain until it clears the body (its box, along the
+    // chain's direction there), and by a few sizes at least, so its end cap lies outside the
+    // body: a cap through the body leaves slivers where it passes close to a face.
+    let ext_len = |end: usize| -> f64 {
+        let (e, fwd) = if end == 0 {
+            chain[0]
+        } else {
+            chain[chain.len() - 1]
+        };
+        let ed = &b.edges[e];
+        let at_end = (end == 1) == fwd;
+        let t = ed.t[usize::from(at_end)];
+        let dir = ed.curve.tangent(t).normalize() * if (end == 1) == fwd { 1.0 } else { -1.0 };
+        let p = ed.curve.point(t);
+        let bb = b.bbox();
+        let far: f64 = (0..3)
+            .map(|i| (bb.min[i] * dir[i]).max(bb.max[i] * dir[i]))
+            .sum();
+        let reach = far - p.coords.dot(&dir);
+        (size_guess0 * 2.0 + 0.5).max(reach + size_guess0 * 0.5)
+    };
     let (ra, rb) = (range.0 * len, range.1 * len);
-    let total_lo = ra - if extend.0 { ext_len } else { 0.0 };
-    let total_hi = rb + if extend.1 { ext_len } else { 0.0 };
+    let total_lo = ra - if extend.0 { ext_len(0) } else { 0.0 };
+    let total_hi = rb + if extend.1 { ext_len(1) } else { 0.0 };
     // A station: the contacts on the faces they lie on (the edge's own, or the neighbour the
     // contact moved onto; outside the chain's ends, the end edge's own faces).
     let within = |s: f64| (-tol::ROUNDOFF..=len + tol::ROUNDOFF).contains(&s);

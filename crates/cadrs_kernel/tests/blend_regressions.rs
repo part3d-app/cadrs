@@ -3456,3 +3456,64 @@ fn cylinder_in_a_bore_runs_back_into_the_bend() {
         assert!(removed > 3.0 && removed < 10.0, "{label}: {removed}");
     }
 }
+
+/// `b` turned about `axis` by `angle`, scaled by `scale` and moved by `shift`, so a case also
+/// runs off the axes, off the origin and at another size.
+fn moved(
+    k: &mut NativeKernel,
+    b: BodyId,
+    axis: [f64; 3],
+    angle: f64,
+    scale: f64,
+    shift: [f64; 3],
+) -> BodyId {
+    let turn = nalgebra::Rotation3::from_axis_angle(
+        &nalgebra::Unit::new_normalize(nalgebra::Vector3::from(axis)),
+        angle,
+    );
+    k.transform_affine(b, turn.matrix() * scale, nalgebra::Vector3::from(shift))
+        .unwrap()
+        .bodies[0]
+}
+
+/// A 11.87 mm round along the foot of a lofted wall that ends on two slanted side faces, the
+/// body running on past the wall's ends. The contacts on the wall past its range (the tool runs
+/// on past the edge's ends) lie on the wall's continuation; the tool's cut of the wall along
+/// them must split it, and the tool's end caps must clear the body, not run through it a hair
+/// from a face. Also turned off the axes, moved off the origin and at a tenth and ten times
+/// the size.
+#[test]
+fn fillet_foot_of_a_lofted_wall_ending_on_slanted_sides() {
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 5] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 1.0, [13.0, -41.0, 77.0]),
+        ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
+    ];
+    let mut removed_at_unit = None;
+    for (axis, angle, scale, shift) in cases {
+        let mut k = NativeKernel::new();
+        let b = k.insert(
+            bodyio::read(include_bytes!(
+                "data/docs/fillet_wall_past_the_sides_bbox.body"
+            ))
+            .unwrap(),
+        );
+        let b = moved(&mut k, b, axis, angle, scale, shift);
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let r = k
+            .fillet(b, &[EdgeId(0)], 11.874143639115477 * scale)
+            .unwrap_or_else(|e| panic!("{axis:?} {angle} x{scale}: {e}"));
+        let out = r.bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty(), "{axis:?} x{scale}");
+        let removed = (v0 - k.mass_properties(out).unwrap().volume) / scale.powi(3);
+        // The round's section (about 17 mm²) along the 40 mm of the wall's foot.
+        assert!((7600.0..7670.0).contains(&removed), "x{scale}: {removed}");
+        let first = *removed_at_unit.get_or_insert(removed);
+        assert!(
+            (removed - first).abs() < 1e-3 * first,
+            "x{scale}: {removed}"
+        );
+    }
+}

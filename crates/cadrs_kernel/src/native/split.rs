@@ -817,9 +817,22 @@ mod tests {
     /// thread tapped beside another thread boolean left an open shell.)
     #[test]
     fn chain_of_cuts_across_a_later_turn_of_a_strip() {
+        // With the cylinder's seam (its parameter origin) at several angles, and at a tenth and
+        // ten times the size.
+        for seam_deg in [0.0f64, 90.0, 137.0, 251.0] {
+            for scale in [1.0, 0.1, 10.0] {
+                chain_of_cuts_on_strip(seam_deg.to_radians(), scale);
+            }
+        }
+    }
+
+    fn chain_of_cuts_on_strip(seam: f64, scale: f64) {
+        // (u, v) as the strip lies with its seam at `seam`, v scaled.
+        let line =
+            |o: (f64, f64), d: (f64, f64)| line((o.0 + seam, o.1 * scale), (d.0, d.1 * scale));
         let surf = Surface::Cylinder {
             f: Frame::from_z(P3::origin(), V3::z()),
-            r: 1.0,
+            r: scale,
         };
         let arc = |edge, cut, pc, v: [usize; 2]| Arc {
             edge,

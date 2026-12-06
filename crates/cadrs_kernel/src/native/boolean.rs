@@ -5087,8 +5087,12 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             // An open curve's end on a boundary edge of one face and within the other (a branch
             // leaving the circle two surfaces touch along: the edge lies on the other surface, so
             // the edge–face stage found no crossing there) is a vertex, splitting the edge.
-            // (Of exact surfaces: a blend's contact with the wall it is tangent to is only as
-            // tangent as its fit, and its curves end all along it.)
+            // (Where either surface is exact (a plane, cylinder, cone, sphere, torus) the edge–face
+            // stage finds every crossing with an edge, so only where the surfaces touch along an
+            // edge lying on the other surface is the vertex missing. Of two free-form ones a
+            // crossing may be missed by the stage, but a blend's contact with the wall it is
+            // tangent to is only as tangent as its fit, and its curves end all along it: no
+            // vertex where an edge lies on the other surface and they are tangent.)
             let exact = |f: usize| {
                 matches!(
                     faces[f].surf,
@@ -5099,7 +5103,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         | Surface::Torus { .. }
                 )
             };
-            if !sectioning && !ic.closed && exact(fa) && exact(fb) {
+            let free_pair = !exact(fa) && !exact(fb);
+            if !sectioning && !ic.closed {
                 for t in [ic.t0, ic.t1] {
                     let p = ic.c.point(t);
                     if ps
@@ -5108,26 +5113,26 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     {
                         continue;
                     }
-                    // (An edge lying on the other face's surface: only there does the edge–face
-                    // stage find no crossing to make the vertex of.)
-                    let on_edge = [(fa, fb), (fb, fa)].iter().any(|&(own, other)| {
-                        face_edges[own].iter().any(|&e| {
-                            let ed = &pool.edges[e];
-                            !ed.degenerate
-                                && ebox[e].grow(tf).contains(&p)
-                                && on_curve(&ed.curve, ed.t[0], ed.t[1], &p, tf).is_some()
-                                && edge_on_surface(ed, &faces[other].surf, run_tol)
+                    let on_a_edge = |lying: bool| {
+                        [(fa, fb), (fb, fa)].iter().any(|&(own, other)| {
+                            face_edges[own].iter().any(|&e| {
+                                let ed = &pool.edges[e];
+                                !ed.degenerate
+                                    && ebox[e].grow(tf).contains(&p)
+                                    && on_curve(&ed.curve, ed.t[0], ed.t[1], &p, tf).is_some()
+                                    && (!lying || edge_on_surface(ed, &faces[other].surf, run_tol))
+                            })
                         })
-                    });
-                    // (Only where the surfaces are tangent: where they cross, the edge–face stage has
-                    // found the crossing with the edge. A blend strip's curves end all along its
-                    // contact with the face it blends into, crossing.)
+                    };
                     let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
                     let ((ua, va_), (ub, vb_)) = (sa.project(&p, None), sb.project(&p, None));
                     let tangent = sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3;
-                    if on_edge
-                        && tangent
-                        && point_in_face(&faces[fa], &p, tf) != InFace::Outside
+                    let touching = tangent && on_a_edge(true);
+                    if (if free_pair {
+                        on_a_edge(false) && !touching
+                    } else {
+                        touching
+                    }) && point_in_face(&faces[fa], &p, tf) != InFace::Outside
                         && point_in_face(&faces[fb], &p, tf) != InFace::Outside
                     {
                         let v = pool.vertex_tol(p, ft);

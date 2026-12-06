@@ -3966,6 +3966,40 @@ fn notched_ball_shell_frames() -> Vec<(f64, Motion, f64)> {
     ]
 }
 
+/// The volume a fillet of the edge through `at` takes off `b`, the result valid with one face
+/// more.
+fn fillet_takes(k: &mut NativeKernel, b: BodyId, at: nalgebra::Point3<f64>, r: f64) -> f64 {
+    let edge = k.edge_at(b, at).unwrap();
+    let out = k
+        .fillet_with(b, &[edge], &FilletSpec::radius(r))
+        .unwrap_or_else(|e| panic!("{at:?}, r {r}: {e}"))
+        .bodies[0];
+    let (was, is) = (k.get(b).unwrap(), k.get(out).unwrap());
+    assert!(is.check().is_empty(), "{at:?}, r {r}");
+    assert_eq!(is.faces.len(), was.faces.len() + 1, "{at:?}, r {r}");
+    k.mass_properties(b).unwrap().volume - k.mass_properties(out).unwrap().volume
+}
+
+/// Asserts the fillets of the edges through `p` and its mirror image in x = 0 of a
+/// [`notched_ball_shell`] take the same volume, in every frame and at each of `radii`.
+fn assert_notched_ball_shell_twins(p: [f64; 3], radii: &[f64]) {
+    use nalgebra::Point3;
+    for (seam, to, scale) in notched_ball_shell_frames() {
+        let mut k = NativeKernel::new();
+        let b = notched_ball_shell(&mut k, seam, &to, scale);
+        for r in radii {
+            let [one, twin] = [1.0, -1.0].map(|side| {
+                let at = to.point(&Point3::new(side * p[0], p[1], p[2])) * scale;
+                fillet_takes(&mut k, b, at, r * scale)
+            });
+            assert!(
+                one > 0.0 && (one - twin).abs() < 1e-6 * one,
+                "seam {seam}, scale {scale}, r {r}: {one} and {twin}"
+            );
+        }
+    }
+}
+
 /// Tangent propagation from a wall's edge on a ball stops where the ball's seam runs on.
 #[test]
 fn a_tangent_chain_stops_at_a_seam() {
@@ -3986,5 +4020,23 @@ fn a_tangent_chain_stops_at_a_seam() {
         k.insert(bodyio::read(include_bytes!("data/docs/bowl_slot_floor_edge.body")).unwrap());
     for edge in [17, 37] {
         assert_eq!(k.tangent_chain(bowl, EdgeId(edge)).unwrap(), [EdgeId(edge)]);
+    }
+}
+
+/// A fillet of a wall's edge on a ball ends on the floor where the ball's seam runs on from it.
+#[test]
+fn a_fillet_ending_where_a_seam_runs_on_ends_on_the_face_beyond() {
+    assert_notched_ball_shell_twins([84f64.sqrt(), 0.0, 4.0], &[0.5, 1.0, 2.0]);
+    assert_notched_ball_shell_twins([33f64.sqrt(), 0.0, 4.0], &[0.5, 1.0, 2.0]);
+    // The bowl's slot walls on its spheres' seams (edges 17 and 37) and their twins.
+    let mut k = NativeKernel::new();
+    let bowl =
+        k.insert(bodyio::read(include_bytes!("data/docs/bowl_slot_floor_edge.body")).unwrap());
+    let mids: Vec<_> = k.edges(bowl).unwrap().iter().map(|e| e.mid).collect();
+    for (one, twin) in [(17, 15), (37, 35)] {
+        for r in [0.5, 2.0, 4.0, 7.0] {
+            let [a, c] = [one, twin].map(|e| fillet_takes(&mut k, bowl, mids[e], r));
+            assert!((a - c).abs() < 1e-4 * a, "edge {one}, r {r}: {a} and {c}");
+        }
     }
 }

@@ -3812,7 +3812,7 @@ fn chamfer_two_rims_of_a_lofted_wall_cut_by_a_notch() {
 
 /// `b` turned about `axis` by `angle`, scaled by `scale` and moved by `shift`, so a case also
 /// runs off the axes, off the origin and at another size.
-fn moved(
+pub(crate) fn moved(
     k: &mut NativeKernel,
     b: BodyId,
     axis: [f64; 3],

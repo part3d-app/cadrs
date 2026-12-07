@@ -1267,16 +1267,6 @@ impl Surface {
         (self.eval(u, v) - p).norm()
     }
 
-    /// [`Self::distance`] to the surface continued past its range (see
-    /// [`Self::project_extended`]).
-    pub fn distance_extended(&self, p: &P3) -> f64 {
-        if let Some(d) = self.signed_distance(p) {
-            return d.abs();
-        }
-        let (u, v) = self.project_extended(p, None);
-        (self.eval(u, v) - p).norm()
-    }
-
     /// The surface moved by `m`, with the same parametrization.
     pub fn transformed(&self, m: &Affine) -> Surface {
         let s = m.scale();

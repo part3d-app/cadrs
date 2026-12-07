@@ -750,11 +750,8 @@ fn edge_on_bounded(
     ftol: f64,
     tol: f64,
 ) -> bool {
-    let far = |b: &SurfaceBound, t: f64| b.far(&e.curve.point(t), tol.max(e.tol).max(ftol));
-    // (An edge running on past the surface's range lies on its continuation, as a blend's contact
-    // curve does past the end of the face it blends: only where its middle is near the surface
-    // too, else it is off it, and nothing is projected.)
-    if !e.degenerate && bound.is_some_and(|b| far(b, e.t[0]) && far(b, 0.5 * (e.t[0] + e.t[1]))) {
+    let far = |b: &SurfaceBound| b.far(&e.curve.point(e.t[0]), tol.max(e.tol).max(ftol));
+    if !e.degenerate && bound.is_some_and(far) {
         return false;
     }
     edge_on_surface_tol(e, s, ftol, tol)
@@ -948,7 +945,7 @@ fn edge_on_surface_tol(e: &WEdge, s: &Surface, ftol: f64, tol: f64) -> bool {
     let tol = tol.max(e.tol).max(ftol);
     [0.0, 0.3, 0.5, 0.7, 1.0].iter().all(|f| {
         let p = e.curve.point(e.t[0] + (e.t[1] - e.t[0]) * f);
-        s.distance_extended(&p) < tol
+        s.distance(&p) < tol
     })
 }
 

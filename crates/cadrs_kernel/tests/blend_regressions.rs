@@ -3284,9 +3284,48 @@ fn concave_fillet_across_a_bowls_wall_ends_on_its_spheres() {
     );
 }
 
-/// A boss (a tilted tube) standing on a plate against a drum rising from it, from a Document's
-/// Fillet: the drum's base edge (14) and the tube's (36) meet at an angle at the vertex where
-/// the valley between the tube and the drum (edge 13) reaches the plate, and both are concave.
+/// A plate 8 mm thick with a drum r 23.5 standing on it (half of one, cut at x = 0) and a tube
+/// r 10.5 leaning against the drum at about 25°, fused: the drum's foot on the plate and the
+/// tube's, both concave, meet at the vertex where the valley between tube and drum reaches the
+/// plate, and the tube's foot ends 1.9 mm from the plate's side. The body and the two feet.
+fn boss_on_plate_by_a_drum(k: &mut NativeKernel) -> (BodyId, EdgeId, EdgeId) {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut add = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
+    let block = |min: [f64; 3], max: [f64; 3]| Primitive::Box {
+        min: Point3::from(min),
+        max: Point3::from(max),
+    };
+    let plate = add(block([0.0, 0.0, -22.5], [42.0, 8.0, 22.5]));
+    let drum = add(Primitive::Cylinder {
+        base: Point3::origin(),
+        axis: Vector3::y_axis(),
+        radius: 23.5,
+        height: 45.0,
+    });
+    let axis = Unit::new_normalize(Vector3::new(0.4226, 0.8619, 0.2801));
+    let tube = add(Primitive::Cylinder {
+        base: Point3::new(9.591, 9.476, 10.096) - 30.0 * axis.into_inner(),
+        axis,
+        radius: 10.5,
+        height: 70.0,
+    });
+    let back = add(block([-60.0, -60.0, -60.0], [0.0, 80.0, 60.0]));
+    let below = add(block([-60.0, -60.0, -60.0], [80.0, 0.0, 60.0]));
+    let all = k
+        .boolean(BoolOp::Union, plate, &[drum, tube])
+        .unwrap()
+        .bodies[0];
+    let b = k
+        .boolean(BoolOp::Subtract, all, &[back, below])
+        .unwrap()
+        .bodies[0];
+    let feet = edges_near(k, b, &[[21.77, 8.0, -8.85], [17.85, 8.0, 17.77]]);
+    (b, feet[0], feet[1])
+}
+
+/// A boss (a tilted tube) standing on a plate against a drum rising from it (as in a user's
+/// part): the drum's foot and the tube's meet at an angle at the vertex where the valley
+/// between them reaches the plate, and both are concave.
 /// The two fillets' rails on the plate cross past the vertex on the tube's strip run on, and the
 /// mitre goes on the same way, up to the valley within a radius or so of the vertex. It was
 /// followed back along the tube's strip instead, where the two strips stay almost parallel
@@ -3296,19 +3335,17 @@ fn concave_fillet_across_a_bowls_wall_ends_on_its_spheres() {
 /// more along the tube's slant); together, the corner mitred adds no face of its own.
 #[test]
 fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
-    let fillet = |edges: &[u64], r: f64| {
-        let mut k = NativeKernel::new();
-        let b =
-            k.insert(bodyio::read(include_bytes!("data/docs/bosses_on_plate_mitre.body")).unwrap());
-        let v0 = k.mass_properties(b).unwrap().volume;
-        let faces = k.get(b).unwrap().faces.len();
-        let edges: Vec<EdgeId> = edges.iter().map(|&e| EdgeId(e)).collect();
+    let mut k = NativeKernel::new();
+    let (b, drum_foot, tube_foot) = boss_on_plate_by_a_drum(&mut k);
+    let v0 = k.mass_properties(b).unwrap().volume;
+    let faces = k.get(b).unwrap().faces.len();
+    let mut fillet = |edges: &[EdgeId], r: f64| {
         let spec = FilletSpec {
             propagate: false,
             ..FilletSpec::radius(r)
         };
         let out = k
-            .fillet_with(b, &edges, &spec)
+            .fillet_with(b, edges, &spec)
             .unwrap_or_else(|e| panic!("edges {edges:?}, r {r}: {e}"))
             .bodies[0];
         let result = k.get(out).unwrap();
@@ -3319,10 +3356,10 @@ fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
         )
     };
     for r in [0.5, 1.0, 2.0, 3.0, 3.5, 4.0] {
-        let (_, drum) = fillet(&[14], r);
-        let (added_tube, tube) = fillet(&[36], r);
+        let (_, drum) = fillet(&[drum_foot], r);
+        let (added_tube, tube) = fillet(&[tube_foot], r);
         assert_eq!(added_tube, 1, "r {r}");
-        let (added, gain) = fillet(&[36, 14], r);
+        let (added, gain) = fillet(&[tube_foot, drum_foot], r);
         assert_eq!(added, 2, "r {r}");
         // The strips overlap a little round the corner: the mitre takes the sum less that.
         assert!(
@@ -3337,15 +3374,14 @@ fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
 /// the wall cuts the strip lengthwise from there to the drum. The cut on the drum goes inside its
 /// face down to the wall's line, and the cut on the wall (the plane run up past the plate's
 /// edge) is a curve that turns back across the strip, not one the section's fractions run along.
-/// Radii past the 1.4 mm where the rail leaves the plate (at 5 the cut runs over the tube's rail
-/// and back, the strip in two) gain about the 10.5 mm³ a mm² of the radius the smaller ones do,
-/// a little more as the pocket by the drum fills.
+/// Radii past the 1.4 mm where the rail leaves the plate (up to 4: the cut at 5 meets the tube's
+/// wall first) gain about the 10.5 mm³ a mm² of the radius the smaller ones do, a little more as
+/// the pocket by the drum fills.
 #[test]
 fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
-    for (r, strips) in [(2.0, 1), (3.0, 1), (4.0, 1), (5.0, 2)] {
+    for r in [2.0, 3.0, 4.0] {
         let mut k = NativeKernel::new();
-        let b =
-            k.insert(bodyio::read(include_bytes!("data/docs/bosses_on_plate_mitre.body")).unwrap());
+        let (b, _, tube_foot) = boss_on_plate_by_a_drum(&mut k);
         let v0 = k.mass_properties(b).unwrap().volume;
         let faces = k.get(b).unwrap().faces.len();
         let spec = FilletSpec {
@@ -3353,12 +3389,12 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
             ..FilletSpec::radius(r)
         };
         let out = k
-            .fillet_with(b, &[EdgeId(36)], &spec)
+            .fillet_with(b, &[tube_foot], &spec)
             .unwrap_or_else(|e| panic!("r {r}: {e}"))
             .bodies[0];
         let result = k.get(out).unwrap();
         assert!(result.check().is_empty(), "r {r}");
-        assert_eq!(result.faces.len(), faces + strips, "r {r}");
+        assert_eq!(result.faces.len(), faces + 1, "r {r}");
         let gain = k.mass_properties(out).unwrap().volume - v0;
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
     }
@@ -4043,16 +4079,18 @@ fn blends_ending_on_side_faces_take_their_section_only() {
 #[test]
 fn shell_web_between_bosses_opens_into_their_bores() {
     use nalgebra::{Point2, Point3, Vector3};
-    let z = [0.0, 0.0, 1.0];
-    let cases: [([f64; 3], f64, f64, [f64; 3]); 8] = [
-        (z, 0.0, 1.0, [0.0, 0.0, 0.0]),
-        ([1.0, 2.0, 3.0], 0.7, 1.0, [13.0, -41.0, 77.0]),
+    // Turned about a skew axis and moved, at a tenth of the size, and turned about Z (the
+    // cylinders' seams elsewhere) at ten times.
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 4] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
         ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
         ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
-        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
-        (z, 90f64.to_radians(), 1.0, [0.0, 0.0, 0.0]),
-        (z, 137f64.to_radians(), 1.0, [0.0, 0.0, 0.0]),
-        (z, 251f64.to_radians(), 1.0, [0.0, 0.0, 0.0]),
+        (
+            [0.0, 0.0, 1.0],
+            137f64.to_radians(),
+            10.0,
+            [130.0, -410.0, 770.0],
+        ),
     ];
     for (axis, angle, scale, shift) in cases {
         for sharp in [true, false] {

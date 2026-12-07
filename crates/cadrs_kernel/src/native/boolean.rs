@@ -5383,6 +5383,31 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 {
                     continue;
                 }
+                // The line two surfaces touch along is placed only as well as the band they stay
+                // within the tolerance of each other in (microns wide where a plane touches a
+                // cylinder): an edge of one face in that band, lying on the other surface, is the
+                // contact (a sketch's tangent point solved a few microns along the tangent), and
+                // the curve beside it would cut a sliver the splits lose both faces over. (A
+                // touch: the normals one direction all along, not a crossing at a small angle.)
+                if touches_along_edge(
+                    &pool,
+                    &face_edges[fa],
+                    [&faces[fa], &faces[fb]],
+                    &ic.c,
+                    ta,
+                    tb,
+                    tf,
+                ) || touches_along_edge(
+                    &pool,
+                    &face_edges[fb],
+                    [&faces[fb], &faces[fa]],
+                    &ic.c,
+                    ta,
+                    tb,
+                    tf,
+                ) {
+                    continue;
+                }
                 // Where a traced curve (of surfaces with no closed-form intersection) runs along
                 // an edge of one face that lies on the other surface within the tolerance all
                 // along (two swept faces meeting at a seam of one, the curve traced 1e-7 off it),
@@ -6709,6 +6734,56 @@ fn duplicates_edge(
         let p = c.point(ta + (tb - ta) * k as f64 / n as f64);
         let q = ed.curve.point(ed.curve.closest(&p, a, b));
         (q - p).norm() <= tol && other.surf.distance(&q) <= on
+    })
+}
+
+/// Whether the surfaces of `faces` touch along `c` on [ta, tb] (their normals one direction
+/// there, to the merge level) and one of `edges` (of the first face) is that contact already:
+/// the edge runs beside the curve all along, lies on the other surface within `tol`, and
+/// halfway between the two the surfaces are still within `tol` of each other, so both are in
+/// the one band the surfaces touch in.
+fn touches_along_edge(
+    pool: &Pool,
+    edges: &[usize],
+    faces: [&WFace; 2],
+    c: &Curve,
+    ta: f64,
+    tb: f64,
+    tol: f64,
+) -> bool {
+    let at = |e: usize, p: &P3| {
+        let ed = &pool.edges[e];
+        let (a, b) = (ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
+        ed.curve.point(ed.curve.closest(p, a, b))
+    };
+    let pm = c.point(0.5 * (ta + tb));
+    let Some(e) = edges
+        .iter()
+        .copied()
+        .filter(|&e| !pool.edges[e].degenerate)
+        .min_by(|&x, &y| {
+            (at(x, &pm) - pm)
+                .norm()
+                .total_cmp(&(at(y, &pm) - pm).norm())
+        })
+    else {
+        return false;
+    };
+    let on = tol.max(pool.edges[e].tol);
+    [0.0, 0.25, 0.5, 0.75, 1.0].iter().all(|k| {
+        let t = ta + (tb - ta) * k;
+        let p = c.point(t);
+        let q = at(e, &p);
+        let mid = p + (q - p) * 0.5;
+        let normal = |f: &WFace| {
+            let (u, v) = f.surf.project(&p, None);
+            f.surf.normal(u, v)
+        };
+        // (Beside the curve: an edge ending short of this point is not the contact here.)
+        normal(faces[0]).cross(&normal(faces[1])).norm() <= tol::ANGULAR_POINT
+            && (q - p).dot(&c.tangent(t).normalize()).abs() <= on
+            && faces[1].surf.distance(&q) <= on
+            && faces.iter().all(|f| f.surf.distance(&mid) <= on)
     })
 }
 

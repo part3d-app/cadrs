@@ -36,7 +36,7 @@ const TANGENT_SIN: f64 = 1e-7;
 /// The sine of the angle above which a point found by a closest-point solve is a crossing
 /// (marched from) rather than a touching point (such a solve stops within the tolerance, so a
 /// point of a tangent curve has its normals a little apart). Below it, see [`crosses`].
-const TRANSVERSAL_SIN: f64 = 1e-3;
+pub(super) const TRANSVERSAL_SIN: f64 = 1e-3;
 /// The angle (radians) by which two normal cones must clear each other to count as separated.
 const CONE_MARGIN: f64 = 1e-3;
 /// The size of a cell (a fraction of the region's) below which a pair isn't cut further.

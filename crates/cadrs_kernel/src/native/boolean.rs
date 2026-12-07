@@ -184,8 +184,8 @@ thread_local! {
     /// The result a run on this thread just refused for crossing faces (and nothing else),
     /// for [`ladder`] to fall back on.
     static REFUSED: std::cell::RefCell<Option<BoolOut>> = const { std::cell::RefCell::new(None) };
-    /// The middles of the cuts the runs on this thread made between faces on different kinds
-    /// of surface, for [`ladder`]: a retry keeps what its first run cut along.
+    /// The middles of the cuts the runs on this thread made between faces that graze, on
+    /// different kinds of surface, for [`ladder`]: a retry keeps what its first run cut along.
     static CUTS: std::cell::RefCell<Vec<P3>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Booleans on this thread that handed back a result with crossing faces (no run of the
     /// ladder gave one without): see [`take_invalid_results`].
@@ -1858,10 +1858,11 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
     CUTS.with(|c| c.borrow_mut().clear());
     let first = attempt(run(a, b, Mode::Bool(op), at(opts.tol.point)));
     // A retry merges what lies within a coarser tolerance: faces all but on one surface become
-    // one face. Surfaces of different kinds are never one: a curve the first run cut two along
-    // is on an edge of a retry's result, and the edges between two meet their ends as closely
-    // as the first run's. A retry without (a crescent between a torus and the cylinder touching
-    // it, thinner than the retry's tolerance, left in place or half cut) is refused.
+    // one face. Surfaces of different kinds are never one: where the first run cut two that
+    // graze, what lies between them may be thinner than a retry's tolerance (a crescent
+    // between a torus and the cylinder touching it), and a retry that leaves it in place or
+    // half cut is refused: the curve is on an edge of its result, and the edges between
+    // surfaces of different kinds end at their vertices as closely as the first run's.
     let seen = CUTS.with(|c| c.take());
     let exact = opts.tol.point.max(fuzzy);
     let retried = |r: Result<BoolOut>| {
@@ -1876,13 +1877,14 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
                 }
             }
             let on = |e: &Edge, p: &P3| on_curve(&e.curve, e.t[0], e.t[1], p, exact).is_some();
-            b.edges.iter().zip(&kinds).all(|(e, k)| {
-                e.degenerate
-                    || !k.is_some_and(|k| k.1)
-                    || (0..2).all(|k| (e.point(e.t[k]) - b.verts[e.v[k]].p).norm() <= exact)
-            }) && seen
-                .iter()
-                .all(|p| b.edges.iter().any(|e| !e.degenerate && on(e, p)))
+            seen.is_empty()
+                || b.edges.iter().zip(&kinds).all(|(e, k)| {
+                    e.degenerate
+                        || !k.is_some_and(|k| k.1)
+                        || (0..2).all(|k| (e.point(e.t[k]) - b.verts[e.v[k]].p).norm() <= exact)
+                }) && seen
+                    .iter()
+                    .all(|p| b.edges.iter().any(|e| !e.degenerate && on(e, p)))
         })
     };
     let first = match first {
@@ -5378,7 +5380,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                             pcs: ic.pcs.clone(),
                         });
                         new_edges.push(pool.edges.len() - 1);
-                        if faces[fa].surf.kind() != faces[fb].surf.kind() {
+                        let normal = |f: usize| {
+                            let (u, v) = faces[f].surf.project(&pm, None);
+                            faces[f].surf.normal(u, v)
+                        };
+                        if faces[fa].surf.kind() != faces[fb].surf.kind()
+                            && normal(fa).cross(&normal(fb)).norm()
+                                < super::ssi_numeric::TRANSVERSAL_SIN
+                        {
                             CUTS.with(|c| c.borrow_mut().push(pm));
                         }
                         pool.edges.len() - 1

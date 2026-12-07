@@ -4142,3 +4142,76 @@ fn a_fillet_end_starting_on_a_seams_line_is_not_split_there() {
         assert!((a - c).abs() < 1e-4 * a, "r {r}: {a} and {c}");
     }
 }
+
+/// A rod and a rod (or half of one) of its radius joined on over its end, a hair off its axis
+/// and turned a hair from it: the two round faces are all but one cylinder, which only a
+/// retry at a coarser tolerance makes of them, and its edges round the ends then meet a
+/// little off their vertices.
+#[test]
+fn rod_joined_on_a_hair_off_the_axis_of_another() {
+    use nalgebra::{Point2, Point3, Unit, Vector3};
+    let radius = 23.5;
+    let disc = |y: f64, tilt: f64, shift: f64, half: bool| {
+        let plane = Plane {
+            origin: Point3::new(shift, y, 0.0),
+            x_dir: Vector3::x_axis(),
+            normal: Unit::new_normalize(Vector3::new(0.0, 1.0, tilt)),
+        };
+        let curves = if half {
+            vec![
+                Curve2::Arc {
+                    center: Point2::origin(),
+                    radius,
+                    start_angle: 0.0,
+                    sweep: std::f64::consts::PI,
+                    source: None,
+                },
+                Curve2::Line {
+                    a: Point2::new(-radius, 0.0),
+                    b: Point2::new(radius, 0.0),
+                    source: None,
+                },
+            ]
+        } else {
+            vec![Curve2::Circle {
+                center: Point2::origin(),
+                radius,
+                source: None,
+            }]
+        };
+        Profile::new(
+            plane,
+            vec![Region {
+                outer: Loop { curves },
+                holes: vec![],
+                source: None,
+            }],
+        )
+    };
+    let area = std::f64::consts::PI * radius * radius;
+    for (tilt, shift, half) in [
+        (3.9e-7, 3.8e-5, false),
+        (3.9e-7, 3.8e-5, true),
+        (3.9e-7, -3.8e-5, true),
+        (4e-6, 0.0, false),
+    ] {
+        let what = format!("turned {tilt}, {shift} off, half {half}");
+        let mut k = NativeKernel::new();
+        let rod = k
+            .extrude(&disc(0.0, 0.0, 0.0, false), Extent::Blind(60.0))
+            .unwrap()
+            .bodies[0];
+        let more = k
+            .extrude(&disc(52.0, tilt, shift, half), Extent::Blind(20.0))
+            .unwrap()
+            .bodies[0];
+        let out = k
+            .boolean(BoolOp::Union, rod, &[more])
+            .unwrap_or_else(|e| panic!("{what}: {e}"))
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty(), "{what}");
+        let volume = k.mass_properties(out).unwrap().volume;
+        let expected = area * if half { 66.0 } else { 72.0 };
+        assert!((volume - expected).abs() < 0.1, "{what}: {volume}");
+    }
+}

@@ -3529,8 +3529,6 @@ fn cylinder_in_a_bore_runs_more_or_less_into_the_bend() {
 /// the tool's end a few thousandths of a millimetre from it: between the seam and the curve
 /// the tool's side is a sliver nowhere a tolerance off the torus, and it is cut, joined or
 /// shared with the rest of that side.
-/// (Not under 0.3 into the bend: the surfaces then cross at too small an angle everywhere in
-/// the tool for their intersection to tell the curves from the circle they touch along.)
 #[test]
 fn cylinder_in_a_bore_runs_a_little_into_the_bend_by_its_seam() {
     let seams = [(0.0, 0.0), (90.0, 180.0), (180.0, 0.0)];
@@ -3545,6 +3543,34 @@ fn cylinder_in_a_bore_runs_a_little_into_the_bend_by_its_seam() {
                 seams: seams[(i + j) % 3],
                 arcs: [1, 3][i % 2],
                 op: [BoolOp::Subtract, BoolOp::Union][(i + j) % 2],
+                tool_first: j % 2 == 1,
+                ..BoreCase::default()
+            })
+    }));
+}
+
+/// The same a quarter of a millimetre or less into the bend, at any size: the crescent is then
+/// as thin as the tolerances the boolean retries at (0.1 µm; 0.2 in it is 0.25 µm at its
+/// thickest, 0.1 in 0.06 µm), and a retry that leaves it in place or half cut is no result.
+/// (A cut 0.1 in is not here: its volume is off by up to half the crescent's, 4e-5 mm³.)
+#[test]
+fn cylinder_in_a_bore_runs_a_hair_into_the_bend() {
+    let depths = [0.25, 0.2, 0.1];
+    BoreCase::all(depths.iter().enumerate().flat_map(|(i, &depth)| {
+        let ops: &[BoolOp] = if depth < 0.2 {
+            &[BoolOp::Union, BoolOp::Intersect]
+        } else {
+            &[BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect]
+        };
+        BoreCase::PLACED
+            .iter()
+            .enumerate()
+            .map(move |(j, &placed)| BoreCase {
+                depth,
+                placed,
+                seams: BoreCase::SEAMS[(i + 3 * j) % 8],
+                arcs: [1, 3][(i + j) % 2],
+                op: ops[(i + j) % ops.len()],
                 tool_first: j % 2 == 1,
                 ..BoreCase::default()
             })

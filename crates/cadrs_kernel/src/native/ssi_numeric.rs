@@ -1272,16 +1272,6 @@ fn branch_on_side(ctx: &Ctx, from: &Pt, at: &Pt, coord: usize) -> Option<Pt> {
         if (foreign.eval(fuv.0, fuv.1) - p).norm() > ctx.tol {
             return None;
         }
-        let (n, nf) = (own.normal(u, v), foreign.normal(fuv.0, fuv.1));
-        if n.cross(&nf).norm() >= TRANSVERSAL_SIN {
-            return None;
-        }
-        let tangent = if coord % 2 == 0 { d[2] } else { d[1] };
-        let across = n.cross(&tangent).try_normalize(tol::TINY)?;
-        let (k, kf) = (
-            Surface::normal_curvature(&d, &n, &across)?,
-            Surface::normal_curvature(&foreign.d2(fuv.0, fuv.1), &nf, &across)?,
-        );
         let pt = if coord < 2 {
             Pt {
                 p,
@@ -1295,6 +1285,18 @@ fn branch_on_side(ctx: &Ctx, from: &Pt, at: &Pt, coord: usize) -> Option<Pt> {
                 b: (u, v),
             }
         };
+        // (A side the surfaces only come within the tolerance of each other along, crossing
+        // at a small angle, is not one they touch along: the curve crosses it where they do.)
+        if crosses(ctx, &pt) {
+            return None;
+        }
+        let (n, nf) = (own.normal(u, v), foreign.normal(fuv.0, fuv.1));
+        let tangent = if coord % 2 == 0 { d[2] } else { d[1] };
+        let across = n.cross(&tangent).try_normalize(tol::TINY)?;
+        let (k, kf) = (
+            Surface::normal_curvature(&d, &n, &across)?,
+            Surface::normal_curvature(&foreign.d2(fuv.0, fuv.1), &nf, &across)?,
+        );
         // (The scale of the curvatures: the largest at the point, across and along the side.)
         let heading = tangent.try_normalize(tol::TINY)?;
         let most = [

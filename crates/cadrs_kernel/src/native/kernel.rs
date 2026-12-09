@@ -167,6 +167,19 @@ const FORK_IDS: u64 = 1 << 32;
 static FORK_RANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl NativeKernel {
+    /// [`crate::Kernel::simplify`] as Fusion 360 merges the faces of what it builds: planes and
+    /// cylinders only within [`super::surfacing::FUSION_ANGULAR`] of one direction.
+    ///
+    /// # Errors
+    /// As [`crate::Kernel::simplify`].
+    pub fn simplify_as_fusion(&mut self, body: BodyId) -> Result<OpResult> {
+        let r =
+            super::surfacing::simplify_within(self, body, Some(super::surfacing::FUSION_ANGULAR));
+        self.colored(r)
+    }
+}
+
+impl NativeKernel {
     /// An empty session at the default tolerances.
     /// A session at the tolerances of the process's rules ([`super::tol::use_rules`]).
     pub fn new() -> Self {
@@ -812,7 +825,8 @@ impl NativeKernel {
             && size.is_finite()
             && (size < super::boolean::SMALL_MODEL || (large && size > WORKED_LARGE)))
         {
-            return op(self, body, 1.0);
+            let r = op(self, body, 1.0);
+            return self.whole(body, r);
         }
         let k = (super::boolean::WORKING_SIZE / size).log2().floor().exp2();
         let scaled = |by: f64| Affine {
@@ -824,6 +838,7 @@ impl NativeKernel {
             self.colors.insert(big.0, c);
         }
         let r = op(self, big, k);
+        let r = self.whole(big, r);
         self.bodies.remove(&big.0);
         self.colors.remove(&big.0);
         let mut r = r?;
@@ -1125,6 +1140,46 @@ impl NativeKernel {
         Ok(o)
     }
 
+    /// A feature's outcome `r` on `input`, refused where the full check
+    /// ([`CheckLevel::Full`](super::topo::CheckLevel::Full)) faults a face the feature made or
+    /// changed: the routes' own checks are the fast one, which samples where this one searches.
+    fn whole(&mut self, input: BodyId, r: Result<OpResult>) -> Result<OpResult> {
+        self.whole_of(&[input], r)
+    }
+
+    /// [`Self::whole`] of an outcome made of several bodies.
+    fn whole_of(&mut self, inputs: &[BodyId], r: Result<OpResult>) -> Result<OpResult> {
+        let o = r?;
+        // (Springrep's rules make one shell of solids that touch at a point, which the full
+        // check's edge-connected shells are not.)
+        if super::tol::rules() == super::tol::KernelRules::Springrep {
+            return Ok(o);
+        }
+        let was: Vec<Arc<Body>> = inputs
+            .iter()
+            .filter_map(|id| self.get(*id).ok().map(Arc::clone))
+            .collect();
+        if was.len() != inputs.len() {
+            return Ok(o);
+        }
+        let was: Vec<&Body> = was.iter().map(|b| &**b).collect();
+        let why = o.bodies.iter().find_map(|id| {
+            let out = self.get(*id).ok()?;
+            super::blend::made_problem(&was, out)
+        });
+        let Some(why) = why else {
+            return Ok(o);
+        };
+        dump("invalid", was[0], &why);
+        for id in &o.bodies {
+            self.release(*id);
+        }
+        Err(KernelError::InvalidResult {
+            op: "feature",
+            why: format!("the body made is invalid: {why}"),
+        })
+    }
+
     /// [`Self::carry_colors`] for an operation's outcome.
     fn colored(&mut self, r: Result<OpResult>) -> Result<OpResult> {
         if let Ok(o) = &r {
@@ -1367,6 +1422,7 @@ pub fn fillet_radius(b: &Body, fi: usize) -> Option<f64> {
     let f = &b.faces[fi];
     match &f.surf {
         Surface::Torus { rmin, .. } => return Some(*rmin),
+        Surface::RollingBall(r) => return Some(r.r()),
         Surface::Plane { .. }
         | Surface::Cylinder { .. }
         | Surface::Sphere { .. }
@@ -1613,6 +1669,39 @@ fn solid_pieces(b: &Body) -> Vec<(Vec<usize>, Body)> {
             (faces, nb)
         })
         .collect()
+}
+
+/// `faces` of `b` in the groups that share edges, each in the order given, the groups in the
+/// order of their first faces.
+fn joined(b: &Body, faces: &[usize]) -> Vec<Vec<usize>> {
+    fn root(group: &mut [usize], mut k: usize) -> usize {
+        while group[k] != k {
+            group[k] = group[group[k]];
+            k = group[k];
+        }
+        k
+    }
+    let mut group: Vec<usize> = (0..faces.len()).collect();
+    let mut first: HashMap<usize, usize> = HashMap::default();
+    for (k, &f) in faces.iter().enumerate() {
+        for c in b.faces[f].loops.iter().flatten() {
+            let other = *first.entry(c.edge).or_insert(k);
+            let (a, z) = (root(&mut group, other), root(&mut group, k));
+            // (The lower index the root: a group's root is its first face.)
+            group[a.max(z)] = a.min(z);
+        }
+    }
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut at: HashMap<usize, usize> = HashMap::default();
+    for (k, &f) in faces.iter().enumerate() {
+        let r = root(&mut group, k);
+        let i = *at.entry(r).or_insert_with(|| {
+            out.push(Vec::new());
+            out.len() - 1
+        });
+        out[i].push(f);
+    }
+    out
 }
 
 /// The solid `faces` of `b` (a shell in no solid) bound, facing out, when they close one: each
@@ -2368,6 +2457,7 @@ impl Kernel for NativeKernel {
         // microradian): again with those faces moved onto the target's surfaces.
         if r.is_err()
             && snap
+            && !super::boolean::spent_out()
             && let Some(snapped) =
                 super::snap::snapped(self.get(target)?, self.get(tools[0])?, false)
         {
@@ -2475,6 +2565,10 @@ impl Kernel for NativeKernel {
             }
             let _ = self.dumped(&r);
         }
+        let made_of: Vec<BodyId> = std::iter::once(target)
+            .chain(tools.iter().copied())
+            .collect();
+        let r = self.whole_of(&made_of, r);
         self.colored(r)
     }
 
@@ -2650,11 +2744,13 @@ impl Kernel for NativeKernel {
 
     fn replace_faces(&mut self, body: BodyId, faces: &[FaceReplacement]) -> Result<OpResult> {
         let r = super::local::replace_faces(self, body, faces);
+        let r = self.whole(body, r);
         self.colored(r)
     }
 
     fn move_faces(&mut self, body: BodyId, faces: &[FaceId], motion: &Motion) -> Result<OpResult> {
         let r = super::local::move_faces(self, body, faces, motion);
+        let r = self.whole(body, r);
         self.colored(r)
     }
 
@@ -3252,9 +3348,25 @@ impl Kernel for NativeKernel {
             .enumerate()
             .filter(|(s, _)| !in_solid.contains(s))
         {
-            let piece = enclosed(&b, &shell.faces);
-            let piece = piece.unwrap_or_else(|| subset(&b, &shell.faces, false));
-            pieces.push((shell.faces.clone(), piece));
+            // Each closed lump of the shell a solid of its own (together their volumes' sum
+            // would face them, and one inside out pass); the rest stays one surface body.
+            let mut solid: std::collections::HashSet<usize> = Default::default();
+            for faces in joined(&b, &shell.faces) {
+                if let Some(piece) = enclosed(&b, &faces) {
+                    solid.extend(faces.iter().copied());
+                    pieces.push((faces, piece));
+                }
+            }
+            let open: Vec<usize> = shell
+                .faces
+                .iter()
+                .copied()
+                .filter(|f| !solid.contains(f))
+                .collect();
+            if !open.is_empty() {
+                let sheet = subset(&b, &open, false);
+                pieces.push((open, sheet));
+            }
         }
         self.split_pieces(body, &b, pieces)
     }
@@ -3696,6 +3808,12 @@ impl Kernel for NativeKernel {
 
     fn solid_count(&self, body: BodyId) -> Result<usize> {
         Ok(self.get(body)?.solids.len())
+    }
+
+    fn max_tolerance(&self, body: BodyId) -> Result<f64> {
+        let b = self.get(body)?;
+        let (verts, edges) = (b.verts.iter().map(|v| v.tol), b.edges.iter().map(|e| e.tol));
+        Ok(verts.chain(edges).fold(super::tol::CONFUSION, f64::max))
     }
 
     fn size_hint(&self, body: BodyId) -> Result<f64> {

@@ -214,6 +214,43 @@ fn step_edge_along_part_of_a_spline_is_written_as_that_part() {
     assert!((got.surface_area - want.surface_area).abs() < 1e-9 * want.surface_area);
 }
 
+/// A cylinder's wall written as the offset of a narrower cylinder (as CATIA and NX write
+/// thickened walls) reads as the wall.
+#[test]
+fn step_reads_an_offset_surface() {
+    use cadrs_kernel::native::NativeKernel;
+    let mut k = NativeKernel::new();
+    let rod = k
+        .primitive(&Primitive::cylinder(
+            nalgebra::Point3::origin(),
+            nalgebra::Vector3::z(),
+            5.0,
+            12.0,
+        ))
+        .unwrap()
+        .first()
+        .unwrap();
+    let want = k.mass_properties(rod).unwrap().volume;
+    let file = String::from_utf8(k.export_step(&[rod]).unwrap()).unwrap();
+    let at = file.find("CYLINDRICAL_SURFACE(").unwrap();
+    let start = file[..at].rfind('#').unwrap();
+    let end = at + file[at..].find(';').unwrap();
+    let record = &file[at..end];
+    let axis = record.split(',').nth(1).unwrap();
+    let id = &file[start..at].trim_end_matches('=');
+    let narrow = format!("#999001=CYLINDRICAL_SURFACE('',{axis},4.);\n");
+    let offset = format!("{id}=OFFSET_SURFACE('',#999001,1.,.F.)");
+    let edited = format!("{}{narrow}{offset}{}", &file[..start], &file[end..]);
+    assert!(
+        edited.contains("OFFSET_SURFACE") && edited.matches("CYLINDRICAL_SURFACE").count() == 1
+    );
+    let read = k.import_step(edited.as_bytes()).unwrap();
+    assert_eq!(read.len(), 1);
+    assert!(k.get(read[0]).unwrap().check().is_empty());
+    let got = k.mass_properties(read[0]).unwrap().volume;
+    assert!((got - want).abs() < 1e-9 * want, "{got} vs {want}");
+}
+
 /// `body`'s shells without their solids, as a file writes a part's skin as a bare shell.
 fn bare_shells(k: &NativeKernel, body: BodyId) -> cadrs_kernel::native::Body {
     let mut b = k.get(body).unwrap().as_ref().clone();
@@ -348,4 +385,63 @@ fn model_import_tells_its_progress_and_stops_when_told() {
     let told = told.into_inner().unwrap();
     let past: Vec<&f64> = told.iter().filter(|f| **f >= 0.5).collect();
     assert!(past.len() == 1 && *past[0] < 0.9, "{told:?}");
+}
+
+/// An imported shell of two separate closed skins (a block's and a half-size one's, the second
+/// facing whichever way): [`Kernel::split_imported`] makes each a solid facing out, and with five
+/// faces of a third block among them those stay one surface body.
+#[test]
+fn imported_loose_shell_of_several_lumps_becomes_a_solid_each() {
+    for (reversed, with_open) in [(false, false), (true, false), (true, true)] {
+        let mut k = NativeKernel::new();
+        let big = block(&mut k);
+        let other = block(&mut k);
+        let small = k
+            .transform_affine(
+                other,
+                nalgebra::Matrix3::identity() * 0.5,
+                nalgebra::Vector3::new(200.0, 0.0, 0.0),
+            )
+            .unwrap()
+            .bodies[0];
+        let mut parts = vec![big, small];
+        if with_open {
+            let third = block(&mut k);
+            let above = k
+                .transform_affine(
+                    third,
+                    nalgebra::Matrix3::identity(),
+                    nalgebra::Vector3::new(0.0, 0.0, 100.0),
+                )
+                .unwrap()
+                .bodies[0];
+            let five: Vec<FaceId> = (0..5).map(FaceId).collect();
+            parts.push(k.copy_faces(above, &five).unwrap().bodies[0]);
+        }
+        let all = k.compound(&parts).unwrap().bodies[0];
+        let mut shape = bare_shells(&k, all);
+        shape.shells.truncate(1);
+        shape.shells[0].faces = (0..shape.faces.len()).collect();
+        if reversed {
+            shape.faces[6..12]
+                .iter_mut()
+                .for_each(cadrs_kernel::native::Body::reverse_face);
+        }
+        let loose = k.insert(shape);
+        let pieces = k.split_imported(loose).unwrap();
+        let solids: Vec<usize> = pieces
+            .iter()
+            .map(|p| k.solid_count(p.bodies[0]).unwrap())
+            .collect();
+        assert_eq!(solids, if with_open { vec![1, 1, 0] } else { vec![1, 1] });
+        for (p, want) in pieces.iter().zip([240_000.0, 30_000.0]) {
+            let errs = k.get(p.bodies[0]).unwrap().check();
+            assert!(errs.is_empty(), "{errs:?}");
+            let v = k.mass_properties(p.bodies[0]).unwrap().volume;
+            assert!((v - want).abs() < 1e-6, "{v}");
+        }
+        if with_open {
+            assert_eq!(k.faces(pieces[2].bodies[0]).unwrap().len(), 5);
+        }
+    }
 }

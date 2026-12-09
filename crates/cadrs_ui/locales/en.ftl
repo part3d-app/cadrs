@@ -834,6 +834,11 @@ shell-public-by-stars = Stars
 shell-public-by-stars-tooltip = Most starred first
 shell-public-recent = Recent
 shell-public-recent-tooltip = Newest first
+# Whose public documents the panel lists: a two-way switch beside its search.
+shell-public-everyone = Everyone
+shell-public-everyone-tooltip = Everyone's public documents
+shell-public-mine = Mine
+shell-public-mine-tooltip = Only the documents you made public
 shell-public-search = Search public documents…
 # Where cadrs stands with other users, under the search box.
 shell-public-status-offline = Offline: connect to find public documents
@@ -879,6 +884,10 @@ shell-public-offline = Public documents need the network, and cadrs is offline
 shell-public-copy-link = Copy link
 shell-public-link-copied = Link copied: anyone can open it in a browser or in cadrs
 shell-public-link-finding = Looking for the linked document…
+# Under “Looking for the linked document…”, on its card; { $seconds } is how long it has been asked for.
+shell-public-link-connecting = Going online…
+shell-public-link-asking = Asking who has it… ({ $seconds } s)
+shell-public-link-waiting = Nobody has answered with it yet, asking again… ({ $seconds } s)
 shell-public-link-not-found = The linked document was not found: it may be private again, or nobody who has it is online
 
 ## crates/cadrs_app/src/identity.rs

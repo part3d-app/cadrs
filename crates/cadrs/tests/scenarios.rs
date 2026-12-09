@@ -2324,6 +2324,12 @@ fn scenario_sketch_connector_undo() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_transform_sketch_existing_extrude() {
+    run_scenario("transform_sketch_existing_extrude");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_hole_construction_points() {
     run_scenario("hole_construction_points");
 }
@@ -3227,4 +3233,11 @@ fn scenario_p2p_compute_flags() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_public_link() {
     run_scenario("public_link");
+}
+
+/// On a phone's width the Public documents panel takes the documents' place.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_public_documents_phone() {
+    run_scenario("public_documents_phone");
 }

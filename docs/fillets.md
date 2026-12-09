@@ -740,6 +740,11 @@ that I found. They are listed with the nearest code and marked as guesses.
   faces by position, as the two strips may list the faces in either order. `merge_strips`
   (`blend.rs`) then merges any new faces still on one surface after a local fillet, the
   merged face naming both strips.
+- **Slight turns round a concave edge's end.** Convex strips meeting at an angle round the end
+  of a concave edge get the rolling ball's three-sided corner (`TriCorner`), the ball swinging
+  round the edge's end. Below `SLIGHT_TURN` (0.1 rad) that corner would be a sliver r × the turn
+  wide, so the strips mitre there instead, off the swing by r (1 − cos(turn / 2)). (Onshape
+  folds the swing into its B-spline strip; ours are exact tori and cylinders, so it can't.)
 - **Open chains ending at kinks.** *(guess)* A chain stops where tangents differ by more than
   `TANGENT_ANGLE` (0.1 degrees), so a chain through a 7 degree kink ends there
   (`blend_regressions.rs:272`). In the tool path an open chain's end is extended past by two

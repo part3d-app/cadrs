@@ -1246,6 +1246,12 @@ enum MitreEnd {
     },
 }
 
+/// The turn (radians) between two picked edges at a vertex below which their strips mitre
+/// rather than meet in a three-sided corner ([`TriCorner`]): that corner would be a sliver r ×
+/// the turn wide, and the mitre is off the ball's swing by r (1 − cos(turn / 2)), about a
+/// micron per mm of radius here.
+pub(crate) const SLIGHT_TURN: f64 = 0.1;
+
 /// Where two picked edges meet at an angle at a vertex of three edges, the third left as it is:
 /// the strips run into each other along a mitre (a bevel corner), from the contact
 /// on their common face of the ball touching all three faces to where the mitre reaches one of
@@ -7095,7 +7101,9 @@ fn plan(
                     // three-sided corner face instead (a mixed-convexity corner).
                     let third = all.iter().copied().find(|&e| e != ea.e && e != eb.e);
                     let mixed = third.and_then(|x| edge_convexity(b, x)) == Some(ea.k[0] > 0.0);
-                    let tri = (mixed && !ea.flat && tri_first).then(|| {
+                    // (Strips turning only slightly there mitred: [`SLIGHT_TURN`].)
+                    let slight = da.dot(&-db) > SLIGHT_TURN.cos();
+                    let tri = (mixed && !ea.flat && tri_first && !slight).then(|| {
                         tri_corner(b, &efs, here[0], here[1], v, third.unwrap_or(usize::MAX))
                     });
                     let mitred = match tri {

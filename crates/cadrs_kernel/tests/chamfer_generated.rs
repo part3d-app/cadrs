@@ -808,11 +808,11 @@ fn filleted_prisms() {
         // through α = θ − π, its depth below the top at ρ from the edge g(ρ). Over the sector that
         // takes α∫₀ʳ g(ρ)ρ dρ = α(5/6 − π/4)r³, where the strips run on to their mitre took
         // 2∫₀^{α/2}∫₀^{r/cos φ} g(ρ cos φ)ρ dρ dφ = 2 tan(α/2)(5/6 − π/4)r³. Each such corner is
-        // one face more.
+        // one face more. (Below a slight turn the strips mitre: no sliver of a face.)
         let inside: Vec<f64> = loops
             .iter()
             .flat_map(|(_, a)| a.iter().copied())
-            .filter(|&t| t > PI + 1e-9)
+            .filter(|&t| t > PI + 0.1)
             .map(|t| t - PI)
             .collect();
         let swing = (5.0 / 6.0 - PI / 4.0) * r * r * r;

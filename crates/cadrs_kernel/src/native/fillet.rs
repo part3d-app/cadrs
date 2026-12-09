@@ -1246,11 +1246,13 @@ enum MitreEnd {
     },
 }
 
-/// The turn (radians) between two picked edges at a vertex below which their strips mitre
-/// rather than meet in a three-sided corner ([`TriCorner`]): that corner would be a sliver r ×
-/// the turn wide, and the mitre is off the ball's swing by r (1 − cos(turn / 2)), about a
-/// micron per mm of radius here.
-pub(crate) const SLIGHT_TURN: f64 = 0.1;
+/// Whether strips of radius `r` turning through `turn` (radians) round a concave edge's end
+/// mitre rather than meet in a three-sided corner ([`TriCorner`]): where the mitre stays within
+/// r (1 − cos(turn / 2)) of the ball's swing, less than the gaps a fitted body's edges keep
+/// ([`tol::fit_cap_fitted`]). That corner is then a sliver r × the turn wide.
+pub(crate) fn mitres_within_fit(r: f64, turn: f64, size: f64) -> bool {
+    r * (1.0 - (0.5 * turn).cos()) <= tol::fit_cap_fitted(size)
+}
 
 /// Where two picked edges meet at an angle at a vertex of three edges, the third left as it is:
 /// the strips run into each other along a mitre (a bevel corner), from the contact
@@ -7101,8 +7103,8 @@ fn plan(
                     // three-sided corner face instead (a mixed-convexity corner).
                     let third = all.iter().copied().find(|&e| e != ea.e && e != eb.e);
                     let mixed = third.and_then(|x| edge_convexity(b, x)) == Some(ea.k[0] > 0.0);
-                    // (Strips turning only slightly there mitred: [`SLIGHT_TURN`].)
-                    let slight = da.dot(&-db) > SLIGHT_TURN.cos();
+                    let turn = da.dot(&-db).clamp(-1.0, 1.0).acos();
+                    let slight = mitres_within_fit(ea.r(), turn, b.bbox().diagonal());
                     let tri = (mixed && !ea.flat && tri_first && !slight).then(|| {
                         tri_corner(b, &efs, here[0], here[1], v, third.unwrap_or(usize::MAX))
                     });

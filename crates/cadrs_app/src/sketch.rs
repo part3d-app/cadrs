@@ -7,11 +7,11 @@
 //!    the sketch toolbar, greyed out. [`PartStudioMode`] becomes `Sketching`. A plane that was
 //!    already selected becomes the sketch plane right away.
 //! 2. Clicking a plane in the viewport or its row in the feature list fills the field ("Top
-//!    plane ✕"). The view does **not** rotate; a larger rectangle labelled with the sketch's
-//!    name marks the sketch plane and the sketch toolbar becomes active. `N` turns the view
-//!    normal to the sketch plane; with Preferences › Navigation › *View normal to the sketch
-//!    plane* on (issue #265, [`turn_to_sketch_plane`]), the view turns so by itself, here and
-//!    when a sketch is opened for editing.
+//!    plane ✕"). A larger rectangle labelled with the sketch's name marks the sketch plane and
+//!    the sketch toolbar becomes active. The view turns normal to the sketch plane, the
+//!    sketch's axes along the screen's ([`turn_to_sketch_plane`], issues #265, #673), here and
+//!    when a sketch is opened for editing, as `N` does; Preferences › Navigation › *View
+//!    normal to the sketch plane* off leaves it where it is, as Onshape does.
 //! 3. ✓ or Enter accepts: everything done in the dialog becomes one undo step ("Insert Sketch
 //!    1" or "Edit Sketch 1"). Only ✕ cancels (Esc never leaves the sketch: one press too many
 //!    would throw it away): a new sketch is removed and an edit is reverted, as an undoable step;
@@ -60,7 +60,8 @@ impl Plugin for SketchPlugin {
             .add_systems(
                 Update,
                 (
-                    (modeling_keys, repeat_sketch).run_if(in_state(PartStudioMode::Modeling)),
+                    (modeling_keys, repeat_sketch, extrude_accepted)
+                        .run_if(in_state(PartStudioMode::Modeling)),
                     (sketch_keys, sketch_picks, end_session_on_tab_change)
                         .run_if(in_state(PartStudioMode::Sketching)),
                     sync_session,
@@ -155,6 +156,9 @@ pub enum SketchTool {
     #[default]
     Select,
     Use,
+    /// A plane picked makes the line where it cuts the sketch plane, held on it with its ends
+    /// free ([`cadrs_sketch::Sketch::carriers`]).
+    Intersection,
     Line,
     MidpointLine,
     CornerRectangle,
@@ -212,6 +216,7 @@ impl SketchTool {
         match self {
             SketchTool::Select => "common-select",
             SketchTool::Use => "sketch-tool-use",
+            SketchTool::Intersection => "sketch-tool-intersection",
             SketchTool::Line => "sketch-tool-line",
             SketchTool::MidpointLine => "sketch-tool-midpoint-line",
             SketchTool::CornerRectangle => "sketch-tool-corner-rectangle",
@@ -250,6 +255,7 @@ impl SketchTool {
         match self {
             SketchTool::Select => "cursor",
             SketchTool::Use => "use",
+            SketchTool::Intersection => "intersection",
             SketchTool::Point => "point",
             SketchTool::Text => "text",
             SketchTool::Mirror => "mirror",
@@ -522,7 +528,7 @@ pub fn begin_sketch(world: &mut World) {
     // Or a selected Plane feature (P3.7).
     let feature_plane = selection.feature().and_then(|f| {
         let el = world.get_resource::<ActiveDocument>()?.active_element()?;
-        cadrs_core::parts::plane_feature_ref(&el.part_features(), f)
+        cadrs_core::parts::plane_feature_ref(&el.active_part_features(), f)
     });
     let plane = selection
         .plane()
@@ -645,9 +651,9 @@ fn start_session(
     }
 }
 
-/// With *View normal to the sketch plane* on (`Preferences::sketch_view_normal`, issue #265):
-/// the view turns normal to the sketch plane, as `N` does. Called once a sketch has its plane:
-/// a new sketch started on one or given one, and a sketch opened for editing.
+/// Unless *View normal to the sketch plane* is off (`Preferences::sketch_view_normal`, issues
+/// #265, #673): the view turns normal to the sketch plane, as `N` does. Called once a sketch has
+/// its plane: a new sketch started on one or given one, and a sketch opened for editing.
 fn turn_to_sketch_plane(world: &mut World) {
     let on = world
         .get_resource::<crate::preferences_ui::LocalPreferences>()
@@ -1008,8 +1014,56 @@ fn repeat_sketch(repeat: Option<Res<RepeatSketch>>, mut commands: Commands) {
     }
 }
 
+/// Set by Shift+E in a sketch: what the extrude that follows the accepted sketch takes.
+#[derive(Resource)]
+struct ExtrudeAccepted {
+    element: ElementId,
+    pre: Option<crate::extrude::Preselected>,
+}
+
+/// Shift+E while sketching (#663): accepts the sketch and starts an extrude of its selected
+/// regions, or of the whole sketch with none selected.
+pub fn accept_and_extrude(world: &mut World) {
+    let Some(s) = world.get_resource::<SketchSession>().cloned() else {
+        return;
+    };
+    let mut picks: Vec<Pick> = world
+        .get_resource::<crate::region_select::SelectedRegions>()
+        .map(|r| {
+            r.0.iter()
+                .filter(|(f, _)| *f == s.feature)
+                .map(|(f, i)| Pick::Region(*f, *i as u32))
+                .collect()
+        })
+        .unwrap_or_default();
+    if picks.is_empty() {
+        picks.push(Pick::Feature(s.feature));
+    }
+    let pre = crate::extrude::preselected(world, &picks);
+    accept_sketch(world);
+    if !world.contains_resource::<SketchSession>() {
+        // The mode change lands next frame; begin once it has.
+        world.insert_resource(ExtrudeAccepted {
+            element: s.element,
+            pre,
+        });
+    }
+}
+
+fn extrude_accepted(pending: Option<Res<ExtrudeAccepted>>, mut commands: Commands) {
+    if pending.is_some() {
+        commands.queue(|world: &mut World| {
+            if let Some(a) = world.remove_resource::<ExtrudeAccepted>()
+                && !world.contains_resource::<crate::extrude::ExtrudeSession>()
+            {
+                crate::extrude::begin_extrude_of(world, a.element, a.pre);
+            }
+        });
+    }
+}
+
 /// Modeling mode: Shift+S starts a sketch; Esc clears the selection; Delete / Backspace delete
-/// the selected features (sketches), as one undo step.
+/// the selected features (sketches), as one undo step, or else the selected parts.
 #[allow(clippy::too_many_arguments)]
 fn modeling_keys(
     mut keys_in: MessageReader<KeyboardInput>,
@@ -1053,6 +1107,22 @@ fn modeling_keys(
                 if !features.is_empty() {
                     selection.0.retain(|p| !matches!(p, Pick::Feature(_)));
                     commands.queue(move |world: &mut World| delete_features(world, &features));
+                } else {
+                    // Selected parts (the Parts list, or the view): a Delete part feature, as
+                    // their menu's Delete… makes.
+                    let parts: Vec<_> = selection
+                        .0
+                        .iter()
+                        .filter_map(|p| match p {
+                            Pick::Part(id) => Some(*id),
+                            _ => None,
+                        })
+                        .collect();
+                    if !parts.is_empty() {
+                        commands.queue(move |world: &mut World| {
+                            crate::parts_list::delete_parts(world, parts)
+                        });
+                    }
                 }
             }
             _ => {}
@@ -1089,7 +1159,7 @@ pub fn delete_features(world: &mut World, features: &[FeatureId]) {
     doc.squash_since(mark, label);
 }
 
-/// Sketching: Enter accepts; Esc leaves the active tool, then clears the selection (it never
+/// Sketching: Enter accepts; Shift+E accepts and extrudes; Esc leaves the active tool, then clears the selection (it never
 /// cancels the sketch); tool shortcuts.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn sketch_keys(
@@ -1162,6 +1232,7 @@ pub(crate) fn sketch_keys(
                     }
                 })
             }
+            KeyCode::KeyE if shift => commands.queue(accept_and_extrude),
             // Enter or Esc ends a spline being drawn (it keeps its points).
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
                 if matches!(draw.state, DrawState::Spline { .. }) =>
@@ -1247,7 +1318,7 @@ fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
     match pick {
         Pick::Plane(k) => Some(k.plane_ref()),
         Pick::Feature(f) => {
-            let features = el.part_features();
+            let features = el.active_part_features();
             if crate::pattern::is_connector(&features, f) {
                 connector_plane(world, f)
             } else {
@@ -2600,7 +2671,7 @@ pub fn sketch_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
                 "intersection",
                 false,
                 "sketch-toolbar-intersection",
-                B::Other("Intersection"),
+                B::Tool(T::Intersection),
             ),
         ],
         &[
@@ -3408,6 +3479,47 @@ mod tests {
         }
     }
 
+    /// #673, #646: by default a sketch started on a plane turned in itself (a rotated mate
+    /// connector's) is looked at with its own axes along the screen's, new or opened again.
+    #[test]
+    fn the_view_turns_square_to_a_turned_sketch_plane() {
+        use crate::preferences_ui::LocalPreferences;
+        let mut app = app();
+        let w = app.world_mut();
+        w.init_resource::<LocalPreferences>();
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let frame = cadrs_sketch::PlaneFrame {
+            origin: [5.0, 0.0, 10.0],
+            u: [c, s, 0.0],
+            v: [-s, c, 0.0],
+        };
+        let plane = PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(uuid::Uuid::new_v4(), frame));
+        let (u, v) = (to_vec3(frame.u), to_vec3(frame.v));
+        let square = |w: &World| {
+            let view = w.resource::<ViewportView>().target();
+            view.back().distance(Vec3::Z) < 1e-4
+                && view.right().distance(u) < 1e-4
+                && view.up().distance(v) < 1e-4
+        };
+        assert!(!square(w));
+        begin_sketch_on(w, Some(plane));
+        assert!(square(w), "a new sketch on a plane");
+        accept_sketch(w);
+
+        let feature = w.resource::<ActiveDocument>().doc.elements[0].features()[0].id;
+        let mut view = w.resource_mut::<ViewportView>();
+        view.view = crate::camera::ViewState::standard(crate::camera::StandardView::Isometric);
+        view.animation = None;
+        edit_sketch(w, feature);
+        assert!(square(w), "a sketch opened for editing");
+        // N from a view turned a little: back to the same.
+        let mut view = w.resource_mut::<ViewportView>();
+        view.view.rotate_screen(20.0, -15.0);
+        view.animation = None;
+        crate::viewport::normal_to_sketch(w);
+        assert!(square(w), "N");
+    }
+
     /// The Construction button and Q (issue #45, like Onshape): with a curve selected they make
     /// it construction geometry as one undoable command, leaving the mode alone; with nothing
     /// selected they flip the mode for new geometry.
@@ -3584,6 +3696,39 @@ mod tests {
         w.resource_mut::<ActiveDocument>().undo();
         assert_eq!(w.resource::<ActiveDocument>().doc, before);
     }
+
+    /// Delete with a part selected (and no feature) adds a Delete part feature, as the Parts
+    /// list's Delete… does, in one undo step.
+    #[test]
+    fn delete_key_deletes_the_selected_parts() {
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use cadrs_core::samples::step_stool as ss;
+        let mut active = ActiveDocument::new(ss::document().unwrap());
+        active.active = Some(ss::LARGE_STUDIO);
+        let count = active.active_element().unwrap().features().len();
+        let mut app = App::new();
+        app.add_message::<KeyboardInput>()
+            .insert_resource(active)
+            .insert_resource(Selection(vec![Pick::Part(ss::LARGE_FRAME_BAR)]))
+            .insert_resource(crate::viewport::ActiveKind::PartStudio)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<InputFocus>()
+            .add_systems(Update, modeling_keys);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Delete,
+            logical_key: Key::Delete,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        let d = app.world().resource::<ActiveDocument>();
+        let features = d.active_element().unwrap().features();
+        assert_eq!(features.len(), count + 1);
+        assert_eq!(d.history.undo_len(), 1);
+        assert!(app.world().resource::<Selection>().0.is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -3632,6 +3777,7 @@ mod toolbar_tests {
             T::Constrain(ConstraintKind::Normal),
             // T5.
             T::Use,
+            T::Intersection,
             T::Text,
             T::Constrain(ConstraintKind::Pierce),
             // #346.
@@ -3661,7 +3807,6 @@ mod toolbar_tests {
         // T3: Shift+F is the sketch fillet, Shift+S the point.
         assert_eq!(SketchTool::from_key(KeyCode::KeyF, true), Some(T::Fillet));
         assert_eq!(SketchTool::from_key(KeyCode::KeyS, true), Some(T::Point));
-        assert!(!SketchToolButton::Other("Intersection").implemented());
         assert!(SketchToolButton::Construction.implemented());
         // T4: M is Trim, X Extend, Shift+K Normal.
         assert_eq!(SketchTool::from_key(KeyCode::KeyM, false), Some(T::Trim));

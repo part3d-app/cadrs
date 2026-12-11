@@ -109,7 +109,6 @@ preferences-mouse-controls = Mouse controls
 preferences-interface = Interface
 # How large the interface is drawn (a percentage).
 preferences-ui-scale = UI scale
-preferences-toolbar-rows = Toolbar rows
 preferences-toolbar-style = Toolbar style
 preferences-toolbar-style-buttons = Buttons only
 preferences-toolbar-style-labels = Buttons with labels
@@ -194,6 +193,25 @@ preferences-solidworks-importer-note = Automatic: cadrs's own reader, with the p
 preferences-solidworks-auto = Automatic
 preferences-solidworks-builtin = cadrs only
 preferences-solidworks-cadmpeg = cadmpeg
+preferences-exports = Exports
+preferences-exports-about = What is exported, and where, each time a document gets a new version.
+preferences-group-drawing-exports = Drawings
+preferences-export-drawings = Auto export drawings
+preferences-export-drawings-switch = Export at each new version
+preferences-export-drawings-note = Each drawing of a document is exported when the document gets a new version.
+preferences-export-folder = Export folder
+preferences-export-folder-placeholder = Folder the files go to
+preferences-export-pdf-sheet = PDF sheet
+preferences-export-dxf-sheet = DXF sheet
+preferences-export-sheet-placeholder = Sheet name
+preferences-export-sheets-note = The name of the drawing sheet exported in each format. Leave one empty to skip that format.
+preferences-export-folder-browse = Choose the export folder
+preferences-export-name = File name
+preferences-export-name-placeholder = Drawing name
+preferences-export-name-add = Add a property to the file name
+preferences-export-name-note = Pick properties to name the files, such as {Part number} {Revision}; type separators between them. The version is added at the end. Empty: the drawing's name.
+auto-export-done = Exported { $count } drawing files to { $folder }
+auto-export-failed = Automatic drawing export failed: { $error }
 preferences-collab-about = Sharing documents, peer to peer.
 preferences-assistants-about = Letting AI assistants on this computer work in cadrs.
 # Feature flags: experimental work, built and shipped, off unless the user turns them on.
@@ -315,7 +333,7 @@ preferences-touch-hold-note = Lifted without moving, it is a right-click, which 
 # Preferences › Navigation › View: the row's label, its switch, and the note under it.
 preferences-sketch-view = Sketch
 preferences-sketch-view-normal = View normal to the sketch plane
-preferences-sketch-view-normal-note = When a sketch gets its plane, and when one is opened for editing, the view turns square to it, as N does.
+preferences-sketch-view-normal-note = When a sketch gets its plane, and when one is opened for editing, the view turns square to it with the sketch's axes along the screen's, as N does.
 # The heading of the SpaceMouse settings (3Dconnexion's 6-DoF controller; keep the product name).
 preferences-space-mouse-heading = SpaceMouse
 preferences-space-mouse-zoom = Zoom by
@@ -1405,6 +1423,7 @@ shell-doc-flat-sketch = New sketch on flat pattern
 shell-doc-flat-export = Export DXF/DWG of flat pattern…
 shell-doc-add-to-folder = Add selection to folder…
 shell-doc-show-all-sketches = Show all sketches
+shell-doc-hide-all-sketches = Hide all sketches
 shell-doc-section-view-ellipsis = Section view…
 # Suppression that follows a variable or a configuration.
 shell-doc-dynamic-suppression = Dynamic suppression
@@ -1923,6 +1942,7 @@ view-shortcut-search-tools = Search tools
 view-shortcut-look-here = Look here: point it out to everyone in a shared document
 view-shortcut-shortcut-toolbar = Shortcut toolbar
 view-shortcut-tab-manager = Tab manager
+view-shortcut-document-tab = Document tab 1 to 9
 view-shortcut-cycle-tabs = Cycle recent tabs
 view-shortcut-delete-features = Delete selected features
 view-shortcut-fillet = Fillet
@@ -1989,6 +2009,7 @@ view-shortcut-no-inferencing = Hold to turn off inferencing
 ## crates/cadrs_app/src/sketch.rs
 # Sketch tools: their names (toolbar menus, Search tools, the Keyboard shortcuts dialog).
 sketch-tool-use = Use
+sketch-tool-intersection = Intersection
 sketch-tool-line = Line
 sketch-tool-midpoint-line = Midpoint line
 sketch-tool-corner-rectangle = Corner rectangle
@@ -2174,6 +2195,9 @@ view-ctx-sketch-appearance = Edit sketch appearance…
 view-ctx-curve-appearance = Edit curve appearance…
 view-ctx-hide-planes = Hide planes
 view-ctx-show-planes = Show planes
+# Every plane of the Part Studio: its three default planes and its Plane features.
+view-ctx-show-all-planes = Show all planes
+view-ctx-hide-all-planes = Hide all planes
 # The sketch's context menu while it is edited; { $name } is the sketch's name.
 sketch-menu-confirm-named = Confirm { $name }
 sketch-menu-copy = Copy sketch
@@ -2198,6 +2222,7 @@ view-repair-edit-healthy = Edit healthy moment of { $name }…
 sketch-constraint-not-applicable = { $constraint } does not apply to the selection
 sketch-normal-pick-line-first = Pick a line first, then the plane
 sketch-normal-plane-parallel = Normal: the plane is parallel to the sketch
+sketch-plane-parallel = The plane is parallel to the sketch
 # A constraint glyph's context menu.
 sketch-glyph-select-geometry = Select geometry
 sketch-glyph-hide = Hide constraints
@@ -3105,6 +3130,7 @@ model-measure-empty = Select entities to measure
 ## crates/cadrs_app/src/mass_props.rs
 # A checkbox: a value typed in is used instead of the computed one.
 model-mass-override = Override
+model-mass-override-tip = Use a typed mass instead of the materials'
 # { $units } are the units of the values ("kg mm²").
 model-mass-inertia-heading = Mass moments of inertia ({ $units })
 model-mass-title = Mass and section properties
@@ -3113,6 +3139,7 @@ model-mass-faces = Faces to measure
 model-mass-centroid = Centroid
 model-mass-reference-frame = Connector for reference frame
 model-mass-show-variance = Show calculation variance
+model-mass-variance-unsupported = Not supported by the kernel yet
 model-mass = Mass
 model-mass-unit = Mass unit
 model-mass-volume = Volume
@@ -4518,6 +4545,37 @@ drawing-title-template-saved = Saved to My templates as { $name }
 # The part or assembly whose properties the sheet's title block shows.
 drawing-sheet-referenced-object = Referenced object
 drawing-sheet-reference-help = The title block and parametric notes read this part's or assembly's properties.
+drawing-title-custom = Custom properties
+drawing-title-custom-help = The document's custom properties, and the drawing's own. A value typed here is the drawing's; an empty one reads the referenced part's (in grey). A title block text shows one by its name in braces: {"{"}Project{"}"}.
+# The placeholder of a custom property's name.
+drawing-title-custom-name = Property name
+drawing-title-add-custom = Add property
+
+## crates/cadrs_app_drawing/src/title_edit.rs
+# The sheet's menu: edit the title block's lines and texts.
+drawing-edit-sheet = Edit sheet
+drawing-edit-sheet-finish = Finish editing sheet
+drawing-edit-sheet-locked = The drawing properties are locked: unlock them to edit the sheet.
+# What a new title block text says until it is edited.
+drawing-edit-sheet-new-text = Text
+drawing-edit-sheet-select = Select
+drawing-edit-sheet-line = Line
+drawing-edit-sheet-circle = Circle
+# A dashed helper line that is shown only while editing the sheet, never printed.
+drawing-edit-sheet-construction = Construction line
+drawing-edit-sheet-text = Text
+# Puts the built-in title block back.
+drawing-edit-sheet-reset = Reset
+drawing-edit-sheet-done = Done
+drawing-edit-sheet-text-title = Title block text
+drawing-edit-sheet-insert-property = Insert property…
+drawing-edit-sheet-height = Height (mm)
+drawing-edit-sheet-align = Alignment
+drawing-edit-sheet-align-left = Left
+drawing-edit-sheet-align-center = Center
+drawing-edit-sheet-align-top-left = Top left
+drawing-edit-sheet-align-bottom-right = Bottom right
+drawing-edit-sheet-bold = Bold
 
 ## crates/cadrs_app/src/drawing/sheet_items.rs
 # An error: the picked file isn't an image cadrs can read.

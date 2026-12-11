@@ -548,13 +548,12 @@ coded_choice!(IconStyle {
     Mono => "mono",
 });
 
-/// How the toolbar shows its tools (Preferences › Interface › Toolbar style).
+/// How the toolbar's tabs show their tools (Preferences › Interface › Toolbar style).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ToolbarStyle {
-    /// Icons alone, in rows ([`Preferences::toolbar_rows`]).
+    /// Icons alone.
     Buttons,
-    /// Each group's first tools with their names under them, over the group's name, which
-    /// opens a menu of all the group's tools.
+    /// Icons with the tools' names under them.
     #[default]
     Labels,
 }
@@ -636,9 +635,6 @@ pub struct Preferences {
     /// How large the interface is drawn, in percent of the display's own scale (issue #12).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: u16,
-    /// How many rows of tools the toolbar has ([`TOOLBAR_ROWS`]).
-    #[serde(default = "default_toolbar_rows")]
-    pub toolbar_rows: u8,
     /// Whether the toolbar's tools have their names under them ([`ToolbarStyle`]).
     #[serde(default)]
     pub toolbar_style: ToolbarStyle,
@@ -688,10 +684,11 @@ pub struct Preferences {
     /// On unless the user turns it off.
     #[serde(default = "default_true")]
     pub orbit_about_pointer: bool,
-    /// Turn the view normal to the sketch plane when a sketch starts (once it has its plane) and
-    /// when one is opened for editing, as `N` does (issue #265, like SolidWorks's "Auto-rotate
-    /// view normal to sketch plane"). Off, the view stays where it is, as in Onshape.
-    #[serde(default)]
+    /// Turn the view normal to the sketch plane, the sketch's axes along the screen's, when a
+    /// sketch starts (once it has its plane) and when one is opened for editing, as `N` does
+    /// (issues #265, #673). Off, the view stays where it is, as in Onshape.
+    // Not stored as `sketch_view_normal`: files saved while it was off by default hold `false`.
+    #[serde(default = "default_true", rename = "sketch_view_turns")]
     pub sketch_view_normal: bool,
     /// Invert the wheel's zoom: rolling the wheel toward you zooms in. Off (the default),
     /// rolling it away from you zooms in. Every view the wheel zooms follows it.
@@ -1045,7 +1042,6 @@ impl Default for Preferences {
             rotation_snap_degrees: default_rotation_snap_degrees(),
             rotation_snap_tolerance_degrees: default_rotation_snap_tolerance_degrees(),
             ui_scale: 100,
-            toolbar_rows: default_toolbar_rows(),
             toolbar_style: ToolbarStyle::default(),
             show_shortcuts: default_show_shortcuts(),
             color_scheme: ColorScheme::default(),
@@ -1058,7 +1054,7 @@ impl Default for Preferences {
             last_slicer: None,
             keep_camera_up: false,
             orbit_about_pointer: true,
-            sketch_view_normal: false,
+            sketch_view_normal: true,
             invert_wheel_zoom: false,
             touchpad_swipe: TouchpadSwipe::default(),
             scroll_device: ScrollDevice::default(),
@@ -1091,13 +1087,6 @@ fn default_ui_scale() -> u16 {
     100
 }
 
-/// The numbers of toolbar rows offered.
-pub const TOOLBAR_ROWS: std::ops::RangeInclusive<u8> = 1..=5;
-
-fn default_toolbar_rows() -> u8 {
-    2
-}
-
 impl Preferences {
     /// The wheel's zoom steps from `lines` rolled (> 0 away from the user): > 0 zooms in.
     /// Rolling away zooms in, unless [`Preferences::invert_wheel_zoom`] is on.
@@ -1115,12 +1104,6 @@ impl Preferences {
             SPACE_MOUSE_SPEEDS[0],
             SPACE_MOUSE_SPEEDS[SPACE_MOUSE_SPEEDS.len() - 1],
         )) / 100.0
-    }
-
-    /// The toolbar's rows, kept within the numbers offered.
-    pub fn toolbar_row_count(&self) -> u8 {
-        self.toolbar_rows
-            .clamp(*TOOLBAR_ROWS.start(), *TOOLBAR_ROWS.end())
     }
 
     /// The interface's scale as a factor (1 is the display's own), kept within the sizes offered.
@@ -1422,7 +1405,6 @@ mod tests {
             rotation_snap_degrees: 22.5,
             rotation_snap_tolerance_degrees: 15.0,
             ui_scale: 125,
-            toolbar_rows: 3,
             toolbar_style: ToolbarStyle::Buttons,
             show_shortcuts: false,
             color_scheme: ColorScheme::Dark,
@@ -1497,15 +1479,6 @@ mod tests {
         let p: Preferences = ron::from_str("(mcp: (enabled: true, port: 7690))").unwrap();
         assert_eq!(p.ui_scale, 100);
         assert_eq!(p.ui_scale_factor(), 1.0);
-        assert_eq!(p.toolbar_rows, 2);
-        assert_eq!(
-            Preferences {
-                toolbar_rows: 9,
-                ..p
-            }
-            .toolbar_row_count(),
-            5
-        );
         assert_eq!(p.color_scheme, ColorScheme::System);
         // From before the vsync switch: vsync on.
         assert!(p.vsync);

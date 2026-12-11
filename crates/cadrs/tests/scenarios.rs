@@ -523,6 +523,13 @@ fn scenario_sketch_create_on_front() {
     run_scenario("sketch_create_on_front");
 }
 
+/// #673: the view turns square to a sketch's plane when it gets one or is opened again.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_view_square() {
+    run_scenario("sketch_view_square");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_edit_existing() {
@@ -770,6 +777,12 @@ fn scenario_course_ps1_whole_sketch() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps2_parts_list() {
     run_scenario("course_ps2_parts_list");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_extrude_add_skips_hidden() {
+    run_scenario("extrude_add_skips_hidden");
 }
 
 // T3: entity tools (one scenario per lesson).
@@ -1020,6 +1033,12 @@ fn scenario_constrain_to_other_sketch() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_intersection_planes() {
+    run_scenario("sketch_intersection_planes");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_rotate() {
     run_scenario("sketch_pattern_rotate");
 }
@@ -1135,6 +1154,12 @@ fn scenario_course_s17_trim_drag() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_extrude_shortcut() {
+    run_scenario("sketch_extrude_shortcut");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_s17_regions_without_trim() {
     run_scenario("course_s17_regions_without_trim");
 }
@@ -1232,6 +1257,12 @@ fn scenario_course_drw_sheets() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_drawing_title_block() {
     run_scenario("drawing_title_block");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_edit_sheet() {
+    run_scenario("drawing_edit_sheet");
 }
 
 #[test]
@@ -1352,6 +1383,12 @@ fn scenario_course_ps13_rollback_final() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_toolbar_labels() {
     run_scenario("toolbar_labels");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_toolbar_tab_per_studio() {
+    run_scenario("toolbar_tab_per_studio");
 }
 
 #[test]
@@ -1599,6 +1636,13 @@ fn scenario_course_insp_feature_menu() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_insp_suppress_by_variable() {
     run_scenario("course_insp_suppress_by_variable");
+}
+
+// #216: Show all planes, Hide all planes, Hide all sketches.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_all_planes_and_sketches_visibility() {
+    run_scenario("all_planes_and_sketches_visibility");
 }
 
 #[test]
@@ -1970,6 +2014,13 @@ fn scenario_derived_import_file() {
     run_scenario("derived_import_file");
 }
 
+// Issue #647: a location picked from another Derived feature's mate connectors.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_derived_on_derived_connector() {
+    run_scenario("derived_on_derived_connector");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_drawing_import_file() {
@@ -1994,6 +2045,13 @@ fn scenario_course_td_documents_import() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_td_tab_folders() {
     run_scenario("course_td_tab_folders");
+}
+
+// #669: Ctrl+1 to Ctrl+9 open the tab bar's tabs.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_tab_shortcuts() {
+    run_scenario("tab_shortcuts");
 }
 
 #[test]

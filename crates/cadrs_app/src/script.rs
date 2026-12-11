@@ -216,7 +216,8 @@ fn axis_of(what: &str) -> usize {
 /// - `inside search-tools toolbar`: 1 while the shown UI node of the first name is somewhere in
 ///   one of the second name, else 0 (#537);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
-///   one (`Top`, `Front`, `Right`) is, else 0 (#204).
+///   one (`Top`, `Front`, `Right`) is, else 0 (#204); `plane-features-shown`, `sketches-shown`:
+///   how many of the shown studio's Plane features and sketches are shown (#216).
 /// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
 ///   characters are typed into an open menu to narrow it (#229); `menu-rows-shown`: how many
@@ -225,7 +226,12 @@ fn axis_of(what: &str) -> usize {
 ///   line, else 0. (`ExpectText` can't tell: it finds the text of rows that are not displayed.)
 /// - `cursor-badge line`: 1 while the icon of that name is shown beside the cursor, else 0;
 ///   `cursor-badge`: 1 while any is (#547);
-/// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there).
+/// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there);
+/// - `tool-names-shown`: how many of the toolbar's tools show their names under their icons.
+/// - `toolbar-tab`: which of the toolbar's tabs shows, by its section (0 Model, 1 Surface, …
+///   5 Assembly; a sketch's count from 0 too), or -1 for a toolbar without tabs (#627).
+/// - `document-tab`: which of the tab bar's tabs is open, from 0, or -1 when the open tab is
+///   in a folder (#669).
 /// - `connector-x Mate connector 1`, `-y`, `-z` (mm): where that Mate connector feature is;
 ///   `local-connectors`: the shown studio's own connectors; `local-connector-x Mate connector
 ///   1`, `-y`, `-z`: where one is in the studio (#587).
@@ -234,6 +240,16 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         Some((w, p)) => (w, Some(p.trim())),
         None => (query.trim(), None),
     };
+    if what == "tool-names-shown" {
+        return Ok(cadrs_ui::tool_names_shown(world) as f64);
+    }
+    if what == "toolbar-tab" {
+        let mut q = world.query::<&cadrs_ui::ToolbarTabs>();
+        return Ok(q.iter(world).next().map_or(-1.0, |t| t.active as f64));
+    }
+    if what == "document-tab" {
+        return Ok(f64::from(crate::document::active_tab_place(world)));
+    }
     if what == "cursor-badge" {
         let shown = cadrs_ui::cursor::badge_shown(world);
         return Ok(f64::from(match part {
@@ -479,6 +495,24 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         } else {
             f64::from(no_match)
         });
+    }
+    if let "plane-features-shown" | "sketches-shown" = what {
+        let el = world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .ok_or("no Part Studio is shown")?;
+        return Ok(if what == "plane-features-shown" {
+            crate::feature_menu::plane_features(el, world.resource::<crate::parts::PartCache>())
+                .iter()
+                .filter(|f| f.1)
+                .count()
+        } else {
+            let hidden = &world.resource::<crate::parts::PartCache>().hidden_sketches;
+            el.features()
+                .iter()
+                .filter(|f| f.sketch().is_some() && !hidden.contains(&f.id))
+                .count()
+        } as f64);
     }
     if let "planes-shown" | "plane-shown" = what {
         let planes = world.resource::<crate::viewport::PlanesVisible>();

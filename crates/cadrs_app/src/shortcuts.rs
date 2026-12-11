@@ -69,6 +69,7 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (0, "Alt+click", "view-shortcut-look-here", LOCKED),
     (0, "S", "view-shortcut-shortcut-toolbar", OFF),
     (0, "Alt+T", "view-shortcut-tab-manager", OFF),
+    (0, "Ctrl+1 … Ctrl+9", "view-shortcut-document-tab", 0),
     (0, "Ctrl+Space", "view-shortcut-cycle-tabs", OFF),
     (0, "Ctrl+Z", "common-undo", LOCKED),
     (1, "Delete", "view-shortcut-delete-features", LOCKED),
@@ -149,6 +150,7 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (4, "Shift+Q", "sketch-constraint-symmetric", 0),
     (4, "Shift+J", "sketch-constraint-fix", 0),
     (4, "Shift+U", "sketch-constraint-curvature", OFF),
+    (4, "Shift+E", "common-extrude", 0),
     // Drawings (X12, P3C.1): the keys of tools still to come are struck through.
     (5, "F", "view-shortcut-zoom-sheet", 0),
     (5, "Ctrl+S", "view-shortcut-sheets-flyout", 0),
